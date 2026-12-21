@@ -97,7 +97,11 @@ async function seed() {
     saved.reduce((n, row) => n + row.transactions.length, 0), "transactions.");
 }
 
-seed().catch(error => {
-  console.error("Demo seed failed", error.code ?? error.name, error.message.slice(-180));
-  process.exitCode = 1;
-}).finally(() => prisma.$disconnect());
+if (process.env.SEED_DEMO !== "1") {
+  console.log("Demo seed is disabled. Set SEED_DEMO=1 to run.");
+} else {
+  seed().catch(error => {
+    console.error("Demo seed failed", error.code ?? error.name, error.message.slice(-180));
+    process.exitCode = 1;
+  }).finally(() => prisma.$disconnect());
+}

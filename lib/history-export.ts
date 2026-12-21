@@ -49,7 +49,7 @@ export async function buildHistoryExport(month: string, category: string, rows: 
     cell.fill = fill(navy);
     cell.alignment = { vertical: "middle", horizontal: right ? "right" : "left", indent: 1, shrinkToFit: true };
   };
-  banner("A1:E1", "SCANSTOCK     /     TRANSACTION HISTORY", 10, "FF80E4D2");
+  banner("A1:E1", "", 10, "FF80E4D2");
   banner("F1:H1", "Phnom Penh time  (UTC+7)", 10, "FFC7D8E7", true);
   banner("A2:E2", category, 20, white);
   banner("F2:H2", month, 16, white, true);

@@ -21,6 +21,7 @@ test("group workbook contains only displayed rows in order with local dates and 
   await book.xlsx.load(await blob.arrayBuffer());
   const sheet = book.getWorksheet("Transactions");
   expect(sheet.rowCount).toBe(9);
+  expect(sheet.getCell("A1").value).toBe("");
   expect(sheet.getCell("A2").value).toBe("Food / Drink");
   expect(sheet.getCell("F2").value).toBe("January 2027");
   expect(sheet.getCell("A9").value.toISOString()).toBe("2027-01-01T00:00:00.000Z");
