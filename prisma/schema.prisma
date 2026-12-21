@@ -20,6 +20,7 @@ enum UserRole {
 
 model Category {
   id        String   @id @default(cuid())
+  code      Int      @unique @default(autoincrement())
   name      String   @unique
   color     String   @default("slate")
   createdAt DateTime @default(now())
@@ -28,9 +29,14 @@ model Category {
 
 model Product {
   id                String             @id @default(cuid())
+  code              Int                @unique @default(autoincrement())
+  lastSerial        Int                @default(0)
+  pieces            StockPiece[]
   barcode           String             @unique
   name              String
   category          String             @default("General")
+  unitType          String             @default("pcs")
+  unitsPerBox       Int                @default(1)
   quantity          Int                @default(0)
   lowStockThreshold Int                @default(5)
   unitPrice         Decimal            @default(0) @db.Decimal(10, 2)
@@ -42,8 +48,18 @@ model Product {
   @@index([category])
 }
 
+model StockPiece {
+  barcode   String  @id
+  productId String
+  product   Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+  inStock   Boolean @default(false)
+
+  @@index([productId, barcode])
+}
+
 model StockTransaction {
   id              String          @id @default(cuid())
+  pieceBarcode    String?
   productId       String
   product         Product         @relation(fields: [productId], references: [id], onDelete: Cascade)
   type            TransactionType

@@ -2,7 +2,7 @@ import ExcelJS from "exceljs";
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
-import { getStockStatus } from "@/lib/types";
+import { getStockStatus, getTargetParLevel } from "@/lib/types";
 
 const MONTH_SHORT = [
   "Jan",
@@ -89,8 +89,8 @@ function autoFitColumns(
     let maxLength = minWidth;
     if (typeof column.eachCell === "function") {
       column.eachCell({ includeEmpty: false }, (cell) => {
-        // Ignore wide merged title banner cells
-        if (cell.isMerged && Number(cell.row) <= 2) return;
+        // A merged caption spans several columns and should not widen each one.
+        if (cell.isMerged) return;
         const val = cell.value;
         let text = "";
         if (val === null || val === undefined) {
@@ -99,6 +99,8 @@ function autoFitColumns(
           text = "2026-12-31 23:59";
         } else if (typeof val === "object" && "result" in val && val.result !== undefined) {
           text = String(val.result);
+        } else if (typeof val === "object" && "formula" in val) {
+          text = "1,000,000.00";
         } else if (typeof val === "object" && "text" in val) {
           text = String(val.text ?? "");
         } else {
@@ -197,6 +199,7 @@ export async function GET(request: NextRequest) {
         orderBy: { name: "asc" },
       }),
       prisma.stockTransaction.findMany({
+        where: { createdAt: { gte: new Date(Date.UTC(year, selectedMonths[0] - 1, 1)) } },
         include: {
           product: {
             select: { name: true, barcode: true, category: true, unitPrice: true },
@@ -219,497 +222,77 @@ export async function GET(request: NextRequest) {
     });
 
     const productsByCategory = new Map<string, typeof products>();
-    for (const cat of activeCategories) {
-      productsByCategory.set(
-        cat,
-        products.filter((p) => p.category === cat)
-      );
-    }
-
-    // Reconstruct per-month opening/in/out/closing balances for the target year
-    // Working backwards from current product.quantity using transactions after monthEnd
-    const statsByMonthProduct = new Map<number, Map<string, MonthProductStats>>();
-    const txByMonth = new Map<number, typeof allTransactions>();
-
-    for (let m = 1; m <= 12; m++) {
-      const monthStart = new Date(Date.UTC(year, m - 1, 1, 0, 0, 0, 0));
-      const monthEnd = new Date(Date.UTC(year, m, 0, 23, 59, 59, 999));
-
-      const monthTxs = allTransactions.filter(
-        (t) => t.createdAt >= monthStart && t.createdAt <= monthEnd
-      );
-      txByMonth.set(m, monthTxs);
-
-      const postMonthDelta = new Map<string, number>();
-      for (const t of allTransactions) {
-        if (t.createdAt > monthEnd) {
-          postMonthDelta.set(
-            t.productId,
-            (postMonthDelta.get(t.productId) ?? 0) + t.quantityChanged
-          );
-        }
-      }
-
-      const monthInMap = new Map<string, number>();
-      const monthOutMap = new Map<string, number>();
-      for (const t of monthTxs) {
-        if (t.quantityChanged > 0) {
-          monthInMap.set(
-            t.productId,
-            (monthInMap.get(t.productId) ?? 0) + t.quantityChanged
-          );
-        } else if (t.quantityChanged < 0) {
-          monthOutMap.set(
-            t.productId,
-            (monthOutMap.get(t.productId) ?? 0) + Math.abs(t.quantityChanged)
-          );
-        }
-      }
-
-      const pMap = new Map<string, MonthProductStats>();
-      for (const p of products) {
-        const closing = p.quantity - (postMonthDelta.get(p.id) ?? 0);
-        const qtyIn = monthInMap.get(p.id) ?? 0;
-        const qtyOut = monthOutMap.get(p.id) ?? 0;
-        const opening = closing - qtyIn + qtyOut;
-        pMap.set(p.id, {
-          opening,
-          qtyIn,
-          qtyOut,
-          closing,
-          closingValue: closing * Number(p.unitPrice),
-        });
-      }
-      statsByMonthProduct.set(m, pMap);
+    for (const p of products) {
+      const group = productsByCategory.get(p.category) ?? [];
+      group.push(p);
+      productsByCategory.set(p.category, group);
     }
 
     const firstMonth = selectedMonths[0];
     const lastMonth = selectedMonths[selectedMonths.length - 1];
+    const statsByMonthProduct = new Map<number, Map<string, MonthProductStats>>();
+    const txByMonth = new Map<number, typeof allTransactions>();
+    const balance = new Map(products.map(p => [p.id, p.quantity]));
+
+    // Walk the ledger backwards once, including later years and skipped months
+    // in the balance but only emitting selected months in the report.
+    let cursor = allTransactions.length - 1;
+    for (const m of [...selectedMonths].reverse()) {
+      const start = Date.UTC(year, m - 1, 1);
+      const end = Date.UTC(year, m, 1);
+      const rewind = (boundary: number) => {
+        while (cursor >= 0 && allTransactions[cursor].createdAt.getTime() >= boundary) {
+          const t = allTransactions[cursor--];
+          balance.set(t.productId, (balance.get(t.productId) ?? 0) - t.quantityChanged);
+        }
+      };
+      rewind(end);
+      const endIndex = cursor + 1;
+      rewind(start);
+      const transactions = allTransactions.slice(cursor + 1, endIndex);
+      txByMonth.set(m, transactions);
+      const stats = new Map<string, MonthProductStats>();
+      for (const p of products) {
+        stats.set(p.id, {
+          opening: balance.get(p.id) ?? 0, qtyIn: 0, qtyOut: 0, closing: 0, closingValue: 0,
+        });
+      }
+      for (const t of transactions) {
+        const item = stats.get(t.productId);
+        if (!item) continue;
+        item.qtyIn += Math.max(0, t.quantityChanged);
+        item.qtyOut += Math.max(0, -t.quantityChanged);
+      }
+      for (const p of products) {
+        const item = stats.get(p.id)!;
+        item.closing = item.opening + item.qtyIn - item.qtyOut;
+        item.closingValue = item.closing * Number(p.unitPrice);
+      }
+      statsByMonthProduct.set(m, stats);
+    }
 
     // Workbook setup
     const workbook = new ExcelJS.Workbook();
     workbook.creator = "ScanStock Inventory";
     workbook.created = new Date();
 
-    // =========================================================================
-    // SHEET 1: Dashboard
-    // =========================================================================
+    workbook.calcProperties.fullCalcOnLoad = true;
     const dash = workbook.addWorksheet("Dashboard", {
       views: [{ state: "frozen", ySplit: 3 }],
     });
-
-    const dashCols = Math.max(8, activeCategories.length + 4);
-    styleBannerRow(
-      dash,
-      1,
-      dashCols,
-      `SCANSTOCK INVENTORY — ${year} EXECUTIVE DASHBOARD`,
-      NAVY,
-      15,
-      32
-    );
-    styleBannerRow(
-      dash,
-      2,
-      dashCols,
-      `Selected Period: ${selectedMonths.map((m) => MONTH_SHORT[m - 1]).join(", ")} ${year}. Click any Month link below to jump directly to its sheet.`,
-      STEEL,
-      10,
-      22
-    );
-
-    // Quick-jump bar in row 3
-    dash.getRow(3).height = 22;
-    const itemJump = dash.getCell(3, 1);
-    itemJump.value = {
-      text: "Item Total Detail →",
-      hyperlink: "#'Item Total Detail'!A1",
-    };
-    itemJump.font = { bold: true, size: 10, color: { argb: "FFFFFFFF" }, underline: true };
-    itemJump.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF0F766E" } };
-    itemJump.alignment = { vertical: "middle", horizontal: "center" };
-    dash.mergeCells(3, 1, 3, 2);
-
-    // Compute Executive KPIs across selected period
-    let kpiOpeningVal = 0;
-    let kpiCurrentQty = 0;
-    let kpiCurrentVal = 0;
-    let kpiReorderCount = 0;
-    let kpiReorderBudget = 0;
-
-    for (const p of products) {
-      const unitPrice = Number(p.unitPrice);
-      const firstStats = statsByMonthProduct.get(firstMonth)?.get(p.id);
-      const lastStats = statsByMonthProduct.get(lastMonth)?.get(p.id);
-      kpiOpeningVal += (firstStats?.opening ?? p.quantity) * unitPrice;
-      kpiCurrentQty += lastStats?.closing ?? p.quantity;
-      kpiCurrentVal += (lastStats?.closing ?? p.quantity) * unitPrice;
-      const targetPar = Math.max(p.lowStockThreshold * 2, 10);
-      if (p.quantity <= p.lowStockThreshold) {
-        kpiReorderCount += 1;
-        kpiReorderBudget += Math.max(0, targetPar - p.quantity) * unitPrice;
-      }
-    }
-
-    const kpis: Array<{ label: string; value: number; fmt: string }> = [
-      { label: "ACTIVE SKUs", value: products.length, fmt: "#,##0" },
-      { label: `${MONTH_SHORT[firstMonth - 1].toUpperCase()} OPENING VALUE`, value: kpiOpeningVal, fmt: "$#,##0.00" },
-      { label: "CLOSING STOCK (QTY)", value: kpiCurrentQty, fmt: "#,##0" },
-      { label: "CLOSING STOCK VALUE", value: kpiCurrentVal, fmt: "$#,##0.00" },
-      { label: "ITEMS TO REORDER", value: kpiReorderCount, fmt: "#,##0" },
-      { label: "EST. REORDER BUDGET", value: kpiReorderBudget, fmt: "$#,##0.00" },
-    ];
-
-    dash.getRow(5).height = 20;
-    dash.getRow(6).height = 28;
-    kpis.forEach((kpi, idx) => {
-      const col = idx + 1;
-      const labelCell = dash.getCell(5, col);
-      labelCell.value = kpi.label;
-      labelCell.font = { bold: true, size: 9, color: { argb: "FF475569" } };
-      labelCell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: SLATE_LIGHT } };
-      labelCell.alignment = { horizontal: "center", vertical: "middle" };
-      labelCell.border = THIN_BORDER;
-
-      const valCell = dash.getCell(6, col);
-      valCell.value = kpi.value;
-      valCell.numFmt = kpi.fmt;
-      valCell.font = { bold: true, size: 13, color: { argb: NAVY } };
-      valCell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFFFFFFF" } };
-      valCell.alignment = { horizontal: "center", vertical: "middle" };
-      valCell.border = THIN_BORDER;
-    });
-
-    // Section 1: Category Summary
-    dash.mergeCells(8, 1, 8, 8);
-    const sec1 = dash.getCell(8, 1);
-    sec1.value = `1. ${year} INVENTORY SUMMARY & REPLENISHMENT BY CATEGORY`;
-    sec1.font = { bold: true, size: 11, color: { argb: NAVY } };
-    sec1.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFE8EEF5" } };
-    sec1.alignment = { vertical: "middle", indent: 1 };
-    dash.getRow(8).height = 22;
-
-    const catHeaderRow = dash.getRow(9);
-    catHeaderRow.values = [
-      "Category",
-      "SKUs",
-      `Opening Qty\n(${MONTH_SHORT[firstMonth - 1]})`,
-      "Total In",
-      "Total Out",
-      "Closing Qty",
-      "Closing Value\n(USD)",
-      "Est. Reorder\nCost (USD)",
-    ];
-    styleTableHeader(catHeaderRow);
-
-    let r = 10;
-    activeCategories.forEach((cat, idx) => {
-      const catProducts = productsByCategory.get(cat) ?? [];
-      let openingQty = 0;
-      let totalIn = 0;
-      let totalOut = 0;
-      let closingQty = 0;
-      let closingVal = 0;
-      let reorderCost = 0;
-
-      for (const p of catProducts) {
-        const unitPrice = Number(p.unitPrice);
-        openingQty += statsByMonthProduct.get(firstMonth)?.get(p.id)?.opening ?? 0;
-        closingQty += statsByMonthProduct.get(lastMonth)?.get(p.id)?.closing ?? 0;
-        closingVal += (statsByMonthProduct.get(lastMonth)?.get(p.id)?.closing ?? 0) * unitPrice;
-        for (const m of selectedMonths) {
-          const st = statsByMonthProduct.get(m)?.get(p.id);
-          totalIn += st?.qtyIn ?? 0;
-          totalOut += st?.qtyOut ?? 0;
-        }
-        const targetPar = Math.max(p.lowStockThreshold * 2, 10);
-        if (p.quantity <= p.lowStockThreshold) {
-          reorderCost += Math.max(0, targetPar - p.quantity) * unitPrice;
-        }
-      }
-
-      const row = dash.getRow(r);
-      row.values = [cat, catProducts.length, openingQty, totalIn, totalOut, closingQty, closingVal, reorderCost];
-      applyZebraAndBorders(row, idx);
-      row.getCell(1).font = { bold: true };
-      [2, 3, 4, 5, 6].forEach((c) => (row.getCell(c).numFmt = "#,##0"));
-      [7, 8].forEach((c) => (row.getCell(c).numFmt = "$#,##0.00"));
-      r++;
-    });
-
-    const catTotalRow = dash.getRow(r);
-    if (activeCategories.length > 0) {
-      catTotalRow.values = [
-        "TOTAL",
-        { formula: `SUM(B10:B${r - 1})` },
-        { formula: `SUM(C10:C${r - 1})` },
-        { formula: `SUM(D10:D${r - 1})` },
-        { formula: `SUM(E10:E${r - 1})` },
-        { formula: `SUM(F10:F${r - 1})` },
-        { formula: `SUM(G10:G${r - 1})` },
-        { formula: `SUM(H10:H${r - 1})` },
-      ];
-    } else {
-      catTotalRow.values = ["TOTAL", 0, 0, 0, 0, 0, 0, 0];
-    }
-    styleSubtotalRow(catTotalRow, GRAND_FILL);
-    [2, 3, 4, 5, 6].forEach((c) => (catTotalRow.getCell(c).numFmt = "#,##0"));
-    [7, 8].forEach((c) => (catTotalRow.getCell(c).numFmt = "$#,##0.00"));
-
-    // Section 2: Side-by-Side Monthly Valuation by Category
-    const sec2Row = r + 2;
-    const monthTableCols = activeCategories.length + 4;
-    dash.mergeCells(sec2Row, 1, sec2Row, monthTableCols);
-    const sec2 = dash.getCell(sec2Row, 1);
-    sec2.value = `2. ${year} MONTHLY INVENTORY VALUATION BY CATEGORY — SIDE-BY-SIDE (CLICK MONTH TO OPEN)`;
-    sec2.font = { bold: true, size: 11, color: { argb: NAVY } };
-    sec2.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFE8EEF5" } };
-    sec2.alignment = { vertical: "middle", indent: 1 };
-    dash.getRow(sec2Row).height = 22;
-
-    const mHeader = dash.getRow(sec2Row + 1);
-    mHeader.values = [
-      "Month",
-      ...activeCategories.map((c) => `${c}\nValue (USD)`),
-      "Total Value\n(USD)",
-      "Total Qty\nIn",
-      "Total Qty\nOut",
-    ];
-    styleTableHeader(mHeader);
-
-    const mStartDataRow = sec2Row + 2;
-    selectedMonths.forEach((m, idx) => {
-      const mRow = dash.getRow(mStartDataRow + idx);
-      const mName = `${MONTH_SHORT[m - 1]} ${year}`;
-      let totalVal = 0;
-      let totalIn = 0;
-      let totalOut = 0;
-
-      const catVals = activeCategories.map((cat) => {
-        const catProducts = productsByCategory.get(cat) ?? [];
-        let val = 0;
-        for (const p of catProducts) {
-          const st = statsByMonthProduct.get(m)?.get(p.id);
-          val += st?.closingValue ?? 0;
-          totalIn += st?.qtyIn ?? 0;
-          totalOut += st?.qtyOut ?? 0;
-        }
-        totalVal += val;
-        return val;
-      });
-
-      mRow.values = [
-        { text: mName, hyperlink: `#'${MONTH_SHORT[m - 1]}'!A1` },
-        ...catVals,
-        totalVal,
-        totalIn,
-        totalOut,
-      ];
-      applyZebraAndBorders(mRow, idx);
-      mRow.getCell(1).font = { bold: true, color: { argb: "FF1D4ED8" }, underline: true };
-      for (let c = 2; c <= activeCategories.length + 2; c++) {
-        mRow.getCell(c).numFmt = "$#,##0.00";
-      }
-      mRow.getCell(activeCategories.length + 3).numFmt = "#,##0";
-      mRow.getCell(activeCategories.length + 4).numFmt = "#,##0";
-    });
-
-    const mEndDataRow = mStartDataRow + selectedMonths.length - 1;
-    const mTotalRow = dash.getRow(mEndDataRow + 1);
-    const totalValues: (string | number | { formula: string })[] = ["PERIOD TOTAL / END"];
-    for (let c = 2; c <= activeCategories.length + 2; c++) {
-      const colLetter = dash.getColumn(c).letter;
-      totalValues.push({ formula: `${colLetter}${mEndDataRow}` });
-    }
-    const inLetter = dash.getColumn(activeCategories.length + 3).letter;
-    const outLetter = dash.getColumn(activeCategories.length + 4).letter;
-    totalValues.push({ formula: `SUM(${inLetter}${mStartDataRow}:${inLetter}${mEndDataRow})` });
-    totalValues.push({ formula: `SUM(${outLetter}${mStartDataRow}:${outLetter}${mEndDataRow})` });
-    mTotalRow.values = totalValues;
-    styleSubtotalRow(mTotalRow, GRAND_FILL);
-    for (let c = 2; c <= activeCategories.length + 2; c++) {
-      mTotalRow.getCell(c).numFmt = "$#,##0.00";
-    }
-    mTotalRow.getCell(activeCategories.length + 3).numFmt = "#,##0";
-    mTotalRow.getCell(activeCategories.length + 4).numFmt = "#,##0";
-
-    autoFitColumns(dash, 13, 30);
-
-    // =========================================================================
-    // SHEET 2: Item Total Detail
-    // =========================================================================
     const detail = workbook.addWorksheet("Item Total Detail", {
-      views: [{ state: "frozen", ySplit: 3 }],
+      views: [{ state: "frozen", xSplit: 1, ySplit: 3 }],
     });
-
-    styleBannerRow(
-      detail,
-      1,
-      13,
-      `SCANSTOCK INVENTORY — ${year} ITEM TOTAL DETAIL & REPLENISHMENT PLAN`,
-      NAVY,
-      14,
-      30
-    );
-    styleBannerRow(
-      detail,
-      2,
-      13,
-      `Showing movement across ${selectedMonths.map((m) => MONTH_SHORT[m - 1]).join(", ")} ${year}. Grouped by category with automatic subtotals.`,
-      STEEL,
-      10,
-      20
-    );
-
-    const backCell = detail.getCell(3, 1);
-    backCell.value = { text: "← Back to Dashboard", hyperlink: "#Dashboard!A1" };
-    backCell.font = { bold: true, size: 10, color: { argb: "FFFFFFFF" }, underline: true };
-    backCell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: NAVY } };
-    backCell.alignment = { vertical: "middle", horizontal: "center" };
-    detail.mergeCells(3, 1, 3, 2);
-    detail.getRow(3).height = 22;
-
-    let dr = 5;
-    const subtotalRows: number[] = [];
-
-    activeCategories.forEach((cat, cIdx) => {
-      const catProducts = productsByCategory.get(cat) ?? [];
-      const bannerColor = CATEGORY_BANNER_FILLS[cIdx % CATEGORY_BANNER_FILLS.length];
-      const subtotalColor = CATEGORY_SUBTOTAL_FILLS[cIdx % CATEGORY_SUBTOTAL_FILLS.length];
-
-      styleBannerRow(
-        detail,
-        dr,
-        13,
-        `CATEGORY ${cIdx + 1}: ${cat.toUpperCase()} (${catProducts.length} Active SKUs)`,
-        bannerColor,
-        11,
-        24
-      );
-      dr++;
-
-      const hdr = detail.getRow(dr);
-      hdr.values = [
-        "Barcode / SKU",
-        "Category",
-        "Product Name",
-        "Unit Price\n(USD)",
-        `Opening Stock\n(${MONTH_SHORT[firstMonth - 1]})`,
-        "Total Stock In",
-        "Total Stock Out",
-        "Closing Balance\n(Qty)",
-        "Closing Value\n(USD)",
-        "Low Stock\nThreshold",
-        "Stock Status",
-        "Suggested\nReorder Qty",
-        "Est. Reorder\nCost (USD)",
-      ];
-      styleTableHeader(hdr);
-      dr++;
-
-      const firstItemRow = dr;
-      catProducts.forEach((p, pIdx) => {
-        const unitPrice = Number(p.unitPrice);
-        const opening = statsByMonthProduct.get(firstMonth)?.get(p.id)?.opening ?? 0;
-        const closing = statsByMonthProduct.get(lastMonth)?.get(p.id)?.closing ?? 0;
-        let sumIn = 0;
-        let sumOut = 0;
-        for (const m of selectedMonths) {
-          const st = statsByMonthProduct.get(m)?.get(p.id);
-          sumIn += st?.qtyIn ?? 0;
-          sumOut += st?.qtyOut ?? 0;
-        }
-        const status = getStockStatus(closing, p.lowStockThreshold);
-        const targetPar = Math.max(p.lowStockThreshold * 2, 10);
-        const reorderQty =
-          closing <= p.lowStockThreshold ? Math.max(0, targetPar - closing) : 0;
-
-        const row = detail.getRow(dr);
-        row.values = [
-          p.barcode,
-          p.category,
-          p.name,
-          unitPrice,
-          opening,
-          sumIn,
-          sumOut,
-          { formula: `E${dr}+F${dr}-G${dr}` },
-          { formula: `H${dr}*D${dr}` },
-          p.lowStockThreshold,
-          status.label,
-          reorderQty,
-          { formula: `L${dr}*D${dr}` },
-        ];
-        applyZebraAndBorders(row, pIdx);
-        row.getCell(4).numFmt = "$#,##0.00";
-        [5, 6, 7, 8, 10, 12].forEach((c) => (row.getCell(c).numFmt = "#,##0"));
-        [9, 13].forEach((c) => (row.getCell(c).numFmt = "$#,##0.00"));
-        row.getCell(11).font = {
-          bold: true,
-          color: {
-            argb:
-              status.tone === "destructive"
-                ? "FFB91C1C"
-                : status.tone === "warning"
-                  ? "FFB45309"
-                  : "FF15803D",
-          },
-        };
-        dr++;
-      });
-
-      const lastItemRow = dr - 1;
-      const subRow = detail.getRow(dr);
-      subRow.values = [
-        `SUBTOTAL — ${cat.toUpperCase()}`,
-        "",
-        "",
-        "",
-        { formula: `SUM(E${firstItemRow}:E${lastItemRow})` },
-        { formula: `SUM(F${firstItemRow}:F${lastItemRow})` },
-        { formula: `SUM(G${firstItemRow}:G${lastItemRow})` },
-        { formula: `SUM(H${firstItemRow}:H${lastItemRow})` },
-        { formula: `SUM(I${firstItemRow}:I${lastItemRow})` },
-        "",
-        "",
-        { formula: `SUM(L${firstItemRow}:L${lastItemRow})` },
-        { formula: `SUM(M${firstItemRow}:M${lastItemRow})` },
-      ];
-      detail.mergeCells(dr, 1, dr, 4);
-      styleSubtotalRow(subRow, subtotalColor);
-      [5, 6, 7, 8, 12].forEach((c) => (subRow.getCell(c).numFmt = "#,##0"));
-      [9, 13].forEach((c) => (subRow.getCell(c).numFmt = "$#,##0.00"));
-      subtotalRows.push(dr);
-      dr += 2;
-    });
-
-    if (subtotalRows.length > 0) {
-      const grand = detail.getRow(dr);
-      const sumExpr = (col: string) =>
-        subtotalRows.map((rowIdx) => `${col}${rowIdx}`).join("+");
-      grand.values = [
-        `GRAND TOTAL — ALL ${year} CATEGORIES`,
-        "",
-        "",
-        "",
-        { formula: sumExpr("E") },
-        { formula: sumExpr("F") },
-        { formula: sumExpr("G") },
-        { formula: sumExpr("H") },
-        { formula: sumExpr("I") },
-        "",
-        "",
-        { formula: sumExpr("L") },
-        { formula: sumExpr("M") },
-      ];
-      detail.mergeCells(dr, 1, dr, 4);
-      styleSubtotalRow(grand, GRAND_FILL);
-      grand.height = 26;
-      [5, 6, 7, 8, 12].forEach((c) => (grand.getCell(c).numFmt = "#,##0"));
-      [9, 13].forEach((c) => (grand.getCell(c).numFmt = "$#,##0.00"));
-    }
-
-    autoFitColumns(detail, 12, 32);
+    // Each monthly sheet uses the same product order. Capture actual row
+    // positions while writing it so the summary links survive layout changes.
+    const itemRows = new Map<string, number>();
+    const categoryRows = new Map<string, { first: number; last: number; subtotal: number }>();
+    const monthlyCounts = new Map<number, Map<string, number>>();
+    const monthlyGrandRows = new Map<number, number>();
+    const hasGaps = selectedMonths.length !== lastMonth - firstMonth + 1;
+    const period = selectedMonths.map(m => MONTH_SHORT[m - 1]).join(", ") + " " + year;
+    const monthRef = (m: number) => `'${MONTH_SHORT[m - 1]}'!`;
+    const detailRef = "'Item Total Detail'!";
 
     // =========================================================================
     // SHEETS 3+: Monthly Sheets (Jan..Dec as selected)
@@ -728,7 +311,10 @@ export async function GET(request: NextRequest) {
       let stockOutVal = 0;
       let monthEndVal = 0;
 
+      const counts = new Map<string, number>();
+      monthlyCounts.set(m, counts);
       for (const t of monthTxs) {
+        counts.set(t.product.category, (counts.get(t.product.category) ?? 0) + 1);
         const val = Math.abs(t.quantityChanged) * Number(t.product.unitPrice);
         if (t.quantityChanged > 0) {
           totalInQty += t.quantityChanged;
@@ -745,7 +331,7 @@ export async function GET(request: NextRequest) {
       styleBannerRow(
         ws,
         1,
-        10,
+        11,
         `SCANSTOCK INVENTORY — ${longName} ${year}`,
         NAVY,
         14,
@@ -754,7 +340,7 @@ export async function GET(request: NextRequest) {
       styleBannerRow(
         ws,
         2,
-        10,
+        11,
         `Monthly summary by category and complete stock-in / stock-out transaction log.`,
         STEEL,
         10,
@@ -778,7 +364,7 @@ export async function GET(request: NextRequest) {
       navDetail.alignment = { vertical: "middle", horizontal: "center" };
 
       // Performance Snapshot KPIs
-      ws.mergeCells(5, 1, 5, 10);
+      ws.mergeCells(5, 1, 5, 11);
       const snapTitle = ws.getCell(5, 1);
       snapTitle.value = `${longName} ${year} — PERFORMANCE SNAPSHOT`;
       snapTitle.font = { bold: true, size: 10, color: { argb: NAVY } };
@@ -792,7 +378,7 @@ export async function GET(request: NextRequest) {
         { label: "TOTAL QTY OUT", value: totalOutQty, fmt: "#,##0", colStart: 4, colEnd: 4 },
         { label: "STOCK IN VALUE", value: stockInVal, fmt: "$#,##0.00", colStart: 5, colEnd: 6 },
         { label: "STOCK OUT VALUE", value: stockOutVal, fmt: "$#,##0.00", colStart: 7, colEnd: 8 },
-        { label: "MONTH-END VALUE", value: monthEndVal, fmt: "$#,##0.00", colStart: 9, colEnd: 10 },
+        { label: "MONTH-END VALUE", value: monthEndVal, fmt: "$#,##0.00", colStart: 9, colEnd: 11 },
       ];
       ws.getRow(6).height = 19;
       ws.getRow(7).height = 26;
@@ -819,7 +405,7 @@ export async function GET(request: NextRequest) {
 
       // Part 1: Monthly Summary by Category
       let mr = 9;
-      ws.mergeCells(mr, 1, mr, 10);
+      ws.mergeCells(mr, 1, mr, 11);
       const p1 = ws.getCell(mr, 1);
       p1.value = `PART 1: ${longName} ${year} — MONTHLY STOCK SUMMARY BY CATEGORY`;
       p1.font = { bold: true, size: 10, color: { argb: NAVY } };
@@ -837,7 +423,7 @@ export async function GET(request: NextRequest) {
         styleBannerRow(
           ws,
           mr,
-          10,
+          11,
           `${cat.toUpperCase()} — ${longName} ${year} SUMMARY`,
           bannerColor,
           10,
@@ -847,15 +433,16 @@ export async function GET(request: NextRequest) {
 
         const h = ws.getRow(mr);
         h.values = [
-          "Barcode / SKU",
+          "Item Code",
           "Category",
-          "Product Name",
+          "Item Name",
           "Opening\nBalance",
           "Stock In\n(Month)",
           "Stock Out\n(Month)",
           "Closing\nBalance",
-          "Unit Price\n(USD)",
+          "Unit Cost\n(USD)",
           "Closing Value\n(USD)",
+          "Closing\nUnits",
           "Status",
         ];
         styleTableHeader(h);
@@ -863,6 +450,7 @@ export async function GET(request: NextRequest) {
 
         const firstR = mr;
         catProducts.forEach((p, pIdx) => {
+          itemRows.set(p.id, mr);
           const st = statsByMonthProduct.get(m)?.get(p.id) ?? {
             opening: 0,
             qtyIn: 0,
@@ -870,6 +458,7 @@ export async function GET(request: NextRequest) {
             closing: 0,
             closingValue: 0,
           };
+          const unitsPerPack = Math.max(1, p.unitsPerBox);
           const status = getStockStatus(st.closing, p.lowStockThreshold);
           const row = ws.getRow(mr);
           row.values = [
@@ -882,12 +471,13 @@ export async function GET(request: NextRequest) {
             { formula: `D${mr}+E${mr}-F${mr}` },
             Number(p.unitPrice),
             { formula: `G${mr}*H${mr}` },
+            { formula: `G${mr}*${unitsPerPack}` },
             status.label,
           ];
           applyZebraAndBorders(row, pIdx);
-          [4, 5, 6, 7].forEach((c) => (row.getCell(c).numFmt = "#,##0"));
+          [4, 5, 6, 7, 10].forEach((c) => (row.getCell(c).numFmt = "#,##0"));
           [8, 9].forEach((c) => (row.getCell(c).numFmt = "$#,##0.00"));
-          row.getCell(10).font = {
+          row.getCell(11).font = {
             bold: true,
             color: {
               argb:
@@ -913,17 +503,20 @@ export async function GET(request: NextRequest) {
           { formula: `SUM(G${firstR}:G${lastR})` },
           "",
           { formula: `SUM(I${firstR}:I${lastR})` },
+          { formula: `SUM(J${firstR}:J${lastR})` },
           "",
         ];
         ws.mergeCells(mr, 1, mr, 3);
         styleSubtotalRow(sr, subtotalColor);
-        [4, 5, 6, 7].forEach((c) => (sr.getCell(c).numFmt = "#,##0"));
+        [4, 5, 6, 7, 10].forEach((c) => (sr.getCell(c).numFmt = "#,##0"));
         sr.getCell(9).numFmt = "$#,##0.00";
+        categoryRows.set(cat, { first: firstR, last: lastR, subtotal: mr });
         mSubRows.push(mr);
         mr += 2;
       });
 
       if (mSubRows.length > 0) {
+        monthlyGrandRows.set(m, mr);
         const gt = ws.getRow(mr);
         const sExpr = (col: string) => mSubRows.map((i) => `${col}${i}`).join("+");
         gt.values = [
@@ -936,11 +529,12 @@ export async function GET(request: NextRequest) {
           { formula: sExpr("G") },
           "",
           { formula: sExpr("I") },
+          { formula: sExpr("J") },
           "",
         ];
         ws.mergeCells(mr, 1, mr, 3);
         styleSubtotalRow(gt, GRAND_FILL);
-        [4, 5, 6, 7].forEach((c) => (gt.getCell(c).numFmt = "#,##0"));
+        [4, 5, 6, 7, 10].forEach((c) => (gt.getCell(c).numFmt = "#,##0"));
         gt.getCell(9).numFmt = "$#,##0.00";
         mr += 2;
       }
@@ -988,7 +582,7 @@ export async function GET(request: NextRequest) {
           const row = ws.getRow(mr);
           row.values = [
             tx.createdAt,
-            tx.product.barcode,
+            tx.pieceBarcode ?? tx.product.barcode,
             tx.product.name,
             tx.product.category,
             tx.type,
@@ -1030,6 +624,362 @@ export async function GET(request: NextRequest) {
 
       autoFitColumns(ws, 11, 30);
     }
+
+    const detailWidth = hasGaps ? 18 : 17;
+    const groups: { first: number; subtotal: number }[] = [];
+    styleBannerRow(
+      detail,
+      1,
+      detailWidth,
+      `SCANSTOCK INVENTORY — ${year} ITEM TOTAL DETAIL & REPLENISHMENT PLAN`,
+      NAVY,
+      14,
+      30
+    );
+    styleBannerRow(
+      detail,
+      2,
+      detailWidth,
+      `Movement for ${period}. Yellow inputs affect this workbook only.${hasGaps ? " Column R adds net movement from skipped months." : ""}`,
+      STEEL,
+      10,
+      20
+    );
+
+    const backCell = detail.getCell(3, 1);
+    backCell.value = { text: "← Back to Dashboard", hyperlink: "#Dashboard!A1" };
+    backCell.font = { bold: true, size: 10, color: { argb: "FFFFFFFF" }, underline: true };
+    backCell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: NAVY } };
+    backCell.alignment = { vertical: "middle", horizontal: "center" };
+    detail.mergeCells(3, 1, 3, 2);
+    detail.getRow(3).height = 22;
+
+    let dr = 5;
+    const subtotalRows: number[] = [];
+
+    activeCategories.forEach((cat, cIdx) => {
+      const catProducts = productsByCategory.get(cat) ?? [];
+      const bannerColor = CATEGORY_BANNER_FILLS[cIdx % CATEGORY_BANNER_FILLS.length];
+      const subtotalColor = CATEGORY_SUBTOTAL_FILLS[cIdx % CATEGORY_SUBTOTAL_FILLS.length];
+
+      styleBannerRow(
+        detail,
+        dr,
+        detailWidth,
+        `CATEGORY ${cIdx + 1}: ${cat.toUpperCase()} (${catProducts.length} Active SKUs)`,
+        bannerColor,
+        11,
+        24
+      );
+      dr++;
+
+      const hdr = detail.getRow(dr);
+      hdr.values = [
+        "Item Code",
+        "Category",
+        "Item Name",
+        "Unit",
+        "Units /\nPack",
+        "Unit Cost\n(USD)",
+        `Opening Stock\n(${MONTH_SHORT[firstMonth - 1]})`,
+        "Total Stock In",
+        "Total Stock Out",
+        "Closing Balance\n(Qty)",
+        "Total Individual\nUnits",
+        "Closing Value\n(USD)",
+        "Reorder\nLevel",
+        "Target Par\nLevel",
+        "Stock Status",
+        "Suggested\nReorder Qty",
+        "Est. Reorder\nCost (USD)",
+      ];
+      if (hasGaps) hdr.getCell(18).value = "Skipped months\nNet change";
+      styleTableHeader(hdr);
+      dr++;
+
+      const firstItemRow = dr;
+      catProducts.forEach((p, pIdx) => {
+        const unitPrice = Number(p.unitPrice);
+        const unitsPerPack = Math.max(1, p.unitsPerBox);
+        const opening = statsByMonthProduct.get(firstMonth)?.get(p.id)?.opening ?? 0;
+        const closing = statsByMonthProduct.get(lastMonth)?.get(p.id)?.closing ?? 0;
+        let sumIn = 0;
+        let sumOut = 0;
+        for (const m of selectedMonths) {
+          const st = statsByMonthProduct.get(m)?.get(p.id);
+          sumIn += st?.qtyIn ?? 0;
+          sumOut += st?.qtyOut ?? 0;
+        }
+        const monthRow = itemRows.get(p.id)!;
+        // Carry the prior closing balance forward, including the net change
+        // between nonconsecutive tabs. Only the first opening is an input.
+        selectedMonths.forEach((m, index) => {
+          const monthly = workbook.getWorksheet(MONTH_SHORT[m - 1])!.getRow(monthRow);
+          const previous = selectedMonths[index - 1];
+          const start = statsByMonthProduct.get(m)!.get(p.id)!.opening;
+          const skipped = previous ? start - statsByMonthProduct.get(previous)!.get(p.id)!.closing : 0;
+          const base = previous ? monthRef(previous) + "G" + monthRow : detailRef + "G" + dr;
+          monthly.getCell(4).value = { formula: skipped ? `${base}+(${skipped})` : base, result: start };
+          monthly.getCell(8).value = { formula: detailRef + "F" + dr, result: unitPrice };
+          monthly.getCell(10).value = { formula: `G${monthRow}*${detailRef}E${dr}` };
+        });
+        const movement = (col: string, result: number) => ({
+          formula: selectedMonths.map(m => monthRef(m) + col + monthRow).join("+"),
+          result,
+        });
+        const status = getStockStatus(closing, p.lowStockThreshold);
+        const targetPar = getTargetParLevel(p.lowStockThreshold);
+
+        const row = detail.getRow(dr);
+        row.values = [
+          p.barcode,
+          p.category,
+          p.name,
+          p.unitType || "pcs",
+          unitsPerPack,
+          unitPrice,
+          opening,
+          movement("E", sumIn),
+          movement("F", sumOut),
+          { formula: `G${dr}+H${dr}-I${dr}` + (hasGaps ? `+R${dr}` : ""), result: closing },
+          { formula: `J${dr}*E${dr}` },
+          { formula: `J${dr}*F${dr}` },
+          p.lowStockThreshold,
+          targetPar,
+          {
+            formula: `IF(J${dr}<=0,"Out of Stock",IF(J${dr}<=M${dr},"Low Stock","In Stock"))`,
+            result: status.label,
+          },
+          { formula: `IF(J${dr}<=M${dr},MAX(0,N${dr}-J${dr}),0)` },
+          { formula: `P${dr}*F${dr}` },
+        ];
+        if (hasGaps) row.getCell(18).value = closing - opening - sumIn + sumOut;
+        applyZebraAndBorders(row, pIdx);
+        for (const col of [5, 6, 7, 13, 14]) {
+          row.getCell(col).fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFFFF2CC" } };
+        }
+        row.getCell(4).alignment = { horizontal: "center", vertical: "middle" };
+        row.getCell(6).numFmt = "$#,##0.00";
+        [5, 7, 8, 9, 10, 11, 13, 14, 16].forEach((c) => (row.getCell(c).numFmt = "#,##0"));
+        [12, 17].forEach((c) => (row.getCell(c).numFmt = "$#,##0.00"));
+        row.getCell(15).font = { bold: true, color: { argb: "FF15803D" } };
+        dr++;
+      });
+
+      const lastItemRow = dr - 1;
+      const subRow = detail.getRow(dr);
+      subRow.values = [
+        `SUBTOTAL — ${cat.toUpperCase()}`,
+        "",
+        "",
+        "",
+        "",
+        "",
+        { formula: `SUM(G${firstItemRow}:G${lastItemRow})` },
+        { formula: `SUM(H${firstItemRow}:H${lastItemRow})` },
+        { formula: `SUM(I${firstItemRow}:I${lastItemRow})` },
+        { formula: `SUM(J${firstItemRow}:J${lastItemRow})` },
+        { formula: `SUM(K${firstItemRow}:K${lastItemRow})` },
+        { formula: `SUM(L${firstItemRow}:L${lastItemRow})` },
+        "",
+        "",
+        "",
+        { formula: `SUM(P${firstItemRow}:P${lastItemRow})` },
+        { formula: `SUM(Q${firstItemRow}:Q${lastItemRow})` },
+      ];
+      if (hasGaps) subRow.getCell(18).value = { formula: `SUM(R${firstItemRow}:R${lastItemRow})` };
+      detail.mergeCells(dr, 1, dr, 6);
+      styleSubtotalRow(subRow, subtotalColor);
+      [7, 8, 9, 10, 11, 16].forEach((c) => (subRow.getCell(c).numFmt = "#,##0"));
+      [12, 17].forEach((c) => (subRow.getCell(c).numFmt = "$#,##0.00"));
+      detail.addConditionalFormatting({
+        ref: `O${firstItemRow}:O${lastItemRow}`,
+        rules: ["Out of Stock", "Low Stock"].map((label, i) => ({
+          type: "expression" as const,
+          priority: cIdx * 2 + i + 1,
+          formulae: [`O${firstItemRow}="${label}"`],
+          style: { font: { color: { argb: i ? "FFB45309" : "FFB91C1C" } } },
+        })),
+      });
+      groups.push({ first: firstItemRow, subtotal: dr });
+      subtotalRows.push(dr);
+      dr += 2;
+    });
+
+    if (subtotalRows.length > 0) {
+      const grand = detail.getRow(dr);
+      const sumExpr = (col: string) =>
+        subtotalRows.map((rowIdx) => `${col}${rowIdx}`).join("+");
+      grand.values = [
+        `GRAND TOTAL — ALL ${year} CATEGORIES`,
+        "",
+        "",
+        "",
+        "",
+        "",
+        { formula: sumExpr("G") },
+        { formula: sumExpr("H") },
+        { formula: sumExpr("I") },
+        { formula: sumExpr("J") },
+        { formula: sumExpr("K") },
+        { formula: sumExpr("L") },
+        "",
+        "",
+        "",
+        { formula: sumExpr("P") },
+        { formula: sumExpr("Q") },
+      ];
+      detail.mergeCells(dr, 1, dr, 6);
+      if (hasGaps) grand.getCell(18).value = { formula: sumExpr("R") };
+      styleSubtotalRow(grand, GRAND_FILL);
+      grand.height = 26;
+      [7, 8, 9, 10, 11, 16].forEach((c) => (grand.getCell(c).numFmt = "#,##0"));
+      [12, 17].forEach((c) => (grand.getCell(c).numFmt = "$#,##0.00"));
+    }
+
+
+    const count = activeCategories.length;
+    const width = Math.max(11, count + 4);
+    const totalRow = 10 + count;
+    const overview = totalRow + 2;
+    const firstMonthRow = overview + 2;
+    const endMonthRow = firstMonthRow + selectedMonths.length - 1;
+    const link = (cell: ExcelJS.Cell, text: string, target: string) => {
+      cell.value = { text, hyperlink: "#" + target };
+      cell.font = { bold: true, underline: true, color: { argb: "FF1D4ED8" } };
+      cell.alignment = { vertical: "middle", horizontal: "center" };
+    };
+    const formatRow = (row: ExcelJS.Row, money: number[]) => {
+      row.eachCell((cell, col) => {
+        if (col > 1) cell.numFmt = money.includes(col) ? "$#,##0.00" : "#,##0";
+      });
+    };
+    const sumRange = (col: string, start: number, end: number) =>
+      start > end ? 0 : { formula: `SUM(${col}${start}:${col}${end})` };
+
+    styleBannerRow(dash, 1, width, `SCANSTOCK INVENTORY — ${year} EXECUTIVE DASHBOARD`, NAVY, 15, 32);
+    styleBannerRow(dash, 2, width, `${period} · In/out covers selected months. Balances include all activity through ${MONTH_SHORT[lastMonth - 1]}.`, STEEL, 10, 22);
+    dash.getRow(3).height = 24;
+    dash.mergeCells("A3:B3");
+    link(dash.getCell("A3"), "Item Total Detail →", detailRef + "A1");
+    dash.mergeCells("C3:D3");
+    link(dash.getCell("C3"), "Monthly overview ↓", "Dashboard!A" + overview);
+
+    const metrics = [
+      ["Active SKUs", "B"], ["Opening value", "J"], ["Closing qty", "F"],
+      ["Closing value", "H"], ["Items to reorder", "K"], ["Reorder budget", "I"],
+    ];
+    metrics.forEach(([label, col], i) => {
+      const heading = dash.getCell(5, i + 1);
+      heading.value = label;
+      heading.fill = { type: "pattern", pattern: "solid", fgColor: { argb: SLATE_LIGHT } };
+      const value = dash.getCell(6, i + 1);
+      value.value = { formula: col + totalRow };
+      value.numFmt = ["J", "H", "I"].includes(col) ? "$#,##0.00" : "#,##0";
+      for (const cell of [heading, value]) {
+        cell.font = { bold: true, size: cell === heading ? 10 : 13, color: { argb: NAVY } };
+        cell.alignment = { horizontal: "center", vertical: "middle", wrapText: true };
+        cell.border = THIN_BORDER;
+      }
+    });
+    dash.getRow(5).height = 30;
+    dash.getRow(6).height = 28;
+    styleBannerRow(dash, 8, 11, "1. Inventory & replenishment · Select a category for item details", STEEL, 11, 24);
+    dash.getRow(9).values = [
+      "Category", "SKUs", "Opening qty", "Stock in", "Stock out", "Closing qty",
+      "Individual units", "Closing value", "Reorder cost", "Opening value", "Items to reorder",
+    ];
+    styleTableHeader(dash.getRow(9));
+    groups.forEach(({ first, subtotal }, i) => {
+      const row = dash.getRow(10 + i);
+      const range = (col: string) => `${detailRef}${col}${first}:${col}${subtotal - 1}`;
+      row.values = [
+        activeCategories[i], { formula: `COUNTA(${range("A")})` },
+        ...Array.from("GHIJKLQ", col => ({ formula: detailRef + col + subtotal })),
+        { formula: `SUMPRODUCT(${range("G")},${range("F")})` },
+        { formula: `COUNTIF(${range("P")},">0")` },
+      ];
+      applyZebraAndBorders(row, i);
+      link(row.getCell(1), activeCategories[i], detailRef + "A" + (first - 2));
+      formatRow(row, [8, 9, 10]);
+    });
+    const total = dash.getRow(totalRow);
+    total.values = ["TOTAL", ...Array.from("BCDEFGHIJK", col => sumRange(col, 10, totalRow - 1))];
+    styleSubtotalRow(total, GRAND_FILL);
+    formatRow(total, [8, 9, 10]);
+
+    styleBannerRow(dash, overview, width, "2. Monthly valuation (USD) · Select a month to open its sheet", STEEL, 11, 24);
+    const header = dash.getRow(overview + 1);
+    header.values = ["Month", ...activeCategories, "Total value", "Stock in", "Stock out"];
+    styleTableHeader(header);
+    const moneyCols = Array.from({ length: count + 1 }, (_, i) => i + 2);
+    const monthLink = (row: ExcelJS.Row, m: number) =>
+      link(row.getCell(1), MONTH_SHORT[m - 1] + " " + year, monthRef(m) + "A1");
+    selectedMonths.forEach((m, i) => {
+      const row = dash.getRow(firstMonthRow + i);
+      const ref = monthRef(m);
+      const last = dash.getColumn(count + 1).letter;
+      const grand = monthlyGrandRows.get(m);
+      row.values = [
+        "Month", ...activeCategories.map(cat => ({ formula: ref + "I" + categoryRows.get(cat)!.subtotal })),
+        count ? { formula: `SUM(B${row.number}:${last}${row.number})` } : 0,
+        grand ? { formula: ref + "E" + grand } : 0,
+        grand ? { formula: ref + "F" + grand } : 0,
+      ];
+      applyZebraAndBorders(row, i);
+      monthLink(row, m);
+      formatRow(row, moneyCols);
+    });
+    const end = dash.getRow(endMonthRow + 1);
+    end.values = [
+      "Period end / total",
+      ...moneyCols.map(c => ({ formula: dash.getColumn(c).letter + endMonthRow })),
+      ...[count + 3, count + 4].map(c => sumRange(dash.getColumn(c).letter, firstMonthRow, endMonthRow)),
+    ];
+    styleSubtotalRow(end, GRAND_FILL);
+    formatRow(end, moneyCols);
+
+    activeCategories.forEach((cat, i) => {
+      const top = endMonthRow + 3 + i * (selectedMonths.length + 4);
+      const first = top + 2;
+      const last = first + selectedMonths.length - 1;
+      const source = categoryRows.get(cat)!;
+      const detailTarget = detailRef + "A" + (groups[i].first - 2);
+      link(dash.getCell(3, 5 + i), cat + " ↓", "Dashboard!A" + top);
+      link(detail.getCell(3, 3 + i), cat, detailTarget);
+      styleBannerRow(dash, top, 6, cat + " — Monthly movement", CATEGORY_BANNER_FILLS[i % CATEGORY_BANNER_FILLS.length], 11, 24);
+      link(dash.getCell(top, 7), "View items →", detailTarget);
+      link(dash.getCell(top, 8), "Top ↑", "Dashboard!A1");
+      const hdr = dash.getRow(top + 1);
+      hdr.values = ["Month", "Transactions", "Opening qty", "Stock in", "Stock out", "Closing qty", "Stock out (USD)", "Closing value"];
+      styleTableHeader(hdr);
+      selectedMonths.forEach((m, idx) => {
+        const row = dash.getRow(first + idx);
+        const ref = monthRef(m);
+        const range = (col: string) => `${ref}${col}${source.first}:${col}${source.last}`;
+        row.values = [
+          "Month", monthlyCounts.get(m)?.get(cat) ?? 0,
+          ...Array.from("DEFG", col => ({ formula: ref + col + source.subtotal })),
+          { formula: `SUMPRODUCT(${range("F")},${range("H")})` },
+          { formula: ref + "I" + source.subtotal },
+        ];
+        applyZebraAndBorders(row, idx);
+        monthLink(row, m);
+        formatRow(row, [7, 8]);
+      });
+      const sub = dash.getRow(last + 1);
+      sub.values = [
+        "Period end / total", sumRange("B", first, last), { formula: "C" + first },
+        sumRange("D", first, last), sumRange("E", first, last), { formula: "F" + last },
+        sumRange("G", first, last), { formula: "H" + last },
+      ];
+      styleSubtotalRow(sub, CATEGORY_SUBTOTAL_FILLS[i % CATEGORY_SUBTOTAL_FILLS.length]);
+      formatRow(sub, [7, 8]);
+    });
+    autoFitColumns(dash, 16, 32);
+    dash.getColumn(1).width = Math.max(22, dash.getColumn(1).width ?? 0);
+    autoFitColumns(detail, 14, 36);
+    detail.getColumn(1).width = Math.max(18, detail.getColumn(1).width ?? 0);
 
     const buffer = await workbook.xlsx.writeBuffer();
     const suffix =

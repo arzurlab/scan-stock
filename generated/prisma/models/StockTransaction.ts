@@ -38,6 +38,7 @@ export type StockTransactionSumAggregateOutputType = {
 
 export type StockTransactionMinAggregateOutputType = {
   id: string | null
+  pieceBarcode: string | null
   productId: string | null
   type: $Enums.TransactionType | null
   quantityChanged: number | null
@@ -48,6 +49,7 @@ export type StockTransactionMinAggregateOutputType = {
 
 export type StockTransactionMaxAggregateOutputType = {
   id: string | null
+  pieceBarcode: string | null
   productId: string | null
   type: $Enums.TransactionType | null
   quantityChanged: number | null
@@ -58,6 +60,7 @@ export type StockTransactionMaxAggregateOutputType = {
 
 export type StockTransactionCountAggregateOutputType = {
   id: number
+  pieceBarcode: number
   productId: number
   type: number
   quantityChanged: number
@@ -80,6 +83,7 @@ export type StockTransactionSumAggregateInputType = {
 
 export type StockTransactionMinAggregateInputType = {
   id?: true
+  pieceBarcode?: true
   productId?: true
   type?: true
   quantityChanged?: true
@@ -90,6 +94,7 @@ export type StockTransactionMinAggregateInputType = {
 
 export type StockTransactionMaxAggregateInputType = {
   id?: true
+  pieceBarcode?: true
   productId?: true
   type?: true
   quantityChanged?: true
@@ -100,6 +105,7 @@ export type StockTransactionMaxAggregateInputType = {
 
 export type StockTransactionCountAggregateInputType = {
   id?: true
+  pieceBarcode?: true
   productId?: true
   type?: true
   quantityChanged?: true
@@ -197,6 +203,7 @@ export type StockTransactionGroupByArgs<ExtArgs extends runtime.Types.Extensions
 
 export type StockTransactionGroupByOutputType = {
   id: string
+  pieceBarcode: string | null
   productId: string
   type: $Enums.TransactionType
   quantityChanged: number
@@ -230,6 +237,7 @@ export type StockTransactionWhereInput = {
   OR?: Prisma.StockTransactionWhereInput[]
   NOT?: Prisma.StockTransactionWhereInput | Prisma.StockTransactionWhereInput[]
   id?: Prisma.StringFilter<"StockTransaction"> | string
+  pieceBarcode?: Prisma.StringNullableFilter<"StockTransaction"> | string | null
   productId?: Prisma.StringFilter<"StockTransaction"> | string
   type?: Prisma.EnumTransactionTypeFilter<"StockTransaction"> | $Enums.TransactionType
   quantityChanged?: Prisma.IntFilter<"StockTransaction"> | number
@@ -241,6 +249,7 @@ export type StockTransactionWhereInput = {
 
 export type StockTransactionOrderByWithRelationInput = {
   id?: Prisma.SortOrder
+  pieceBarcode?: Prisma.SortOrderInput | Prisma.SortOrder
   productId?: Prisma.SortOrder
   type?: Prisma.SortOrder
   quantityChanged?: Prisma.SortOrder
@@ -255,6 +264,7 @@ export type StockTransactionWhereUniqueInput = Prisma.AtLeast<{
   AND?: Prisma.StockTransactionWhereInput | Prisma.StockTransactionWhereInput[]
   OR?: Prisma.StockTransactionWhereInput[]
   NOT?: Prisma.StockTransactionWhereInput | Prisma.StockTransactionWhereInput[]
+  pieceBarcode?: Prisma.StringNullableFilter<"StockTransaction"> | string | null
   productId?: Prisma.StringFilter<"StockTransaction"> | string
   type?: Prisma.EnumTransactionTypeFilter<"StockTransaction"> | $Enums.TransactionType
   quantityChanged?: Prisma.IntFilter<"StockTransaction"> | number
@@ -266,6 +276,7 @@ export type StockTransactionWhereUniqueInput = Prisma.AtLeast<{
 
 export type StockTransactionOrderByWithAggregationInput = {
   id?: Prisma.SortOrder
+  pieceBarcode?: Prisma.SortOrderInput | Prisma.SortOrder
   productId?: Prisma.SortOrder
   type?: Prisma.SortOrder
   quantityChanged?: Prisma.SortOrder
@@ -284,6 +295,7 @@ export type StockTransactionScalarWhereWithAggregatesInput = {
   OR?: Prisma.StockTransactionScalarWhereWithAggregatesInput[]
   NOT?: Prisma.StockTransactionScalarWhereWithAggregatesInput | Prisma.StockTransactionScalarWhereWithAggregatesInput[]
   id?: Prisma.StringWithAggregatesFilter<"StockTransaction"> | string
+  pieceBarcode?: Prisma.StringNullableWithAggregatesFilter<"StockTransaction"> | string | null
   productId?: Prisma.StringWithAggregatesFilter<"StockTransaction"> | string
   type?: Prisma.EnumTransactionTypeWithAggregatesFilter<"StockTransaction"> | $Enums.TransactionType
   quantityChanged?: Prisma.IntWithAggregatesFilter<"StockTransaction"> | number
@@ -294,6 +306,7 @@ export type StockTransactionScalarWhereWithAggregatesInput = {
 
 export type StockTransactionCreateInput = {
   id?: string
+  pieceBarcode?: string | null
   type: $Enums.TransactionType
   quantityChanged: number
   resultingStock: number
@@ -304,6 +317,7 @@ export type StockTransactionCreateInput = {
 
 export type StockTransactionUncheckedCreateInput = {
   id?: string
+  pieceBarcode?: string | null
   productId: string
   type: $Enums.TransactionType
   quantityChanged: number
@@ -314,6 +328,7 @@ export type StockTransactionUncheckedCreateInput = {
 
 export type StockTransactionUpdateInput = {
   id?: Prisma.StringFieldUpdateOperationsInput | string
+  pieceBarcode?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   type?: Prisma.EnumTransactionTypeFieldUpdateOperationsInput | $Enums.TransactionType
   quantityChanged?: Prisma.IntFieldUpdateOperationsInput | number
   resultingStock?: Prisma.IntFieldUpdateOperationsInput | number
@@ -324,6 +339,7 @@ export type StockTransactionUpdateInput = {
 
 export type StockTransactionUncheckedUpdateInput = {
   id?: Prisma.StringFieldUpdateOperationsInput | string
+  pieceBarcode?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   productId?: Prisma.StringFieldUpdateOperationsInput | string
   type?: Prisma.EnumTransactionTypeFieldUpdateOperationsInput | $Enums.TransactionType
   quantityChanged?: Prisma.IntFieldUpdateOperationsInput | number
@@ -334,6 +350,7 @@ export type StockTransactionUncheckedUpdateInput = {
 
 export type StockTransactionCreateManyInput = {
   id?: string
+  pieceBarcode?: string | null
   productId: string
   type: $Enums.TransactionType
   quantityChanged: number
@@ -344,6 +361,7 @@ export type StockTransactionCreateManyInput = {
 
 export type StockTransactionUpdateManyMutationInput = {
   id?: Prisma.StringFieldUpdateOperationsInput | string
+  pieceBarcode?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   type?: Prisma.EnumTransactionTypeFieldUpdateOperationsInput | $Enums.TransactionType
   quantityChanged?: Prisma.IntFieldUpdateOperationsInput | number
   resultingStock?: Prisma.IntFieldUpdateOperationsInput | number
@@ -353,6 +371,7 @@ export type StockTransactionUpdateManyMutationInput = {
 
 export type StockTransactionUncheckedUpdateManyInput = {
   id?: Prisma.StringFieldUpdateOperationsInput | string
+  pieceBarcode?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   productId?: Prisma.StringFieldUpdateOperationsInput | string
   type?: Prisma.EnumTransactionTypeFieldUpdateOperationsInput | $Enums.TransactionType
   quantityChanged?: Prisma.IntFieldUpdateOperationsInput | number
@@ -373,6 +392,7 @@ export type StockTransactionOrderByRelationAggregateInput = {
 
 export type StockTransactionCountOrderByAggregateInput = {
   id?: Prisma.SortOrder
+  pieceBarcode?: Prisma.SortOrder
   productId?: Prisma.SortOrder
   type?: Prisma.SortOrder
   quantityChanged?: Prisma.SortOrder
@@ -388,6 +408,7 @@ export type StockTransactionAvgOrderByAggregateInput = {
 
 export type StockTransactionMaxOrderByAggregateInput = {
   id?: Prisma.SortOrder
+  pieceBarcode?: Prisma.SortOrder
   productId?: Prisma.SortOrder
   type?: Prisma.SortOrder
   quantityChanged?: Prisma.SortOrder
@@ -398,6 +419,7 @@ export type StockTransactionMaxOrderByAggregateInput = {
 
 export type StockTransactionMinOrderByAggregateInput = {
   id?: Prisma.SortOrder
+  pieceBarcode?: Prisma.SortOrder
   productId?: Prisma.SortOrder
   type?: Prisma.SortOrder
   quantityChanged?: Prisma.SortOrder
@@ -453,16 +475,17 @@ export type StockTransactionUncheckedUpdateManyWithoutProductNestedInput = {
   deleteMany?: Prisma.StockTransactionScalarWhereInput | Prisma.StockTransactionScalarWhereInput[]
 }
 
-export type EnumTransactionTypeFieldUpdateOperationsInput = {
-  set?: $Enums.TransactionType
-}
-
 export type NullableStringFieldUpdateOperationsInput = {
   set?: string | null
 }
 
+export type EnumTransactionTypeFieldUpdateOperationsInput = {
+  set?: $Enums.TransactionType
+}
+
 export type StockTransactionCreateWithoutProductInput = {
   id?: string
+  pieceBarcode?: string | null
   type: $Enums.TransactionType
   quantityChanged: number
   resultingStock: number
@@ -472,6 +495,7 @@ export type StockTransactionCreateWithoutProductInput = {
 
 export type StockTransactionUncheckedCreateWithoutProductInput = {
   id?: string
+  pieceBarcode?: string | null
   type: $Enums.TransactionType
   quantityChanged: number
   resultingStock: number
@@ -510,6 +534,7 @@ export type StockTransactionScalarWhereInput = {
   OR?: Prisma.StockTransactionScalarWhereInput[]
   NOT?: Prisma.StockTransactionScalarWhereInput | Prisma.StockTransactionScalarWhereInput[]
   id?: Prisma.StringFilter<"StockTransaction"> | string
+  pieceBarcode?: Prisma.StringNullableFilter<"StockTransaction"> | string | null
   productId?: Prisma.StringFilter<"StockTransaction"> | string
   type?: Prisma.EnumTransactionTypeFilter<"StockTransaction"> | $Enums.TransactionType
   quantityChanged?: Prisma.IntFilter<"StockTransaction"> | number
@@ -520,6 +545,7 @@ export type StockTransactionScalarWhereInput = {
 
 export type StockTransactionCreateManyProductInput = {
   id?: string
+  pieceBarcode?: string | null
   type: $Enums.TransactionType
   quantityChanged: number
   resultingStock: number
@@ -529,6 +555,7 @@ export type StockTransactionCreateManyProductInput = {
 
 export type StockTransactionUpdateWithoutProductInput = {
   id?: Prisma.StringFieldUpdateOperationsInput | string
+  pieceBarcode?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   type?: Prisma.EnumTransactionTypeFieldUpdateOperationsInput | $Enums.TransactionType
   quantityChanged?: Prisma.IntFieldUpdateOperationsInput | number
   resultingStock?: Prisma.IntFieldUpdateOperationsInput | number
@@ -538,6 +565,7 @@ export type StockTransactionUpdateWithoutProductInput = {
 
 export type StockTransactionUncheckedUpdateWithoutProductInput = {
   id?: Prisma.StringFieldUpdateOperationsInput | string
+  pieceBarcode?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   type?: Prisma.EnumTransactionTypeFieldUpdateOperationsInput | $Enums.TransactionType
   quantityChanged?: Prisma.IntFieldUpdateOperationsInput | number
   resultingStock?: Prisma.IntFieldUpdateOperationsInput | number
@@ -547,6 +575,7 @@ export type StockTransactionUncheckedUpdateWithoutProductInput = {
 
 export type StockTransactionUncheckedUpdateManyWithoutProductInput = {
   id?: Prisma.StringFieldUpdateOperationsInput | string
+  pieceBarcode?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   type?: Prisma.EnumTransactionTypeFieldUpdateOperationsInput | $Enums.TransactionType
   quantityChanged?: Prisma.IntFieldUpdateOperationsInput | number
   resultingStock?: Prisma.IntFieldUpdateOperationsInput | number
@@ -558,6 +587,7 @@ export type StockTransactionUncheckedUpdateManyWithoutProductInput = {
 
 export type StockTransactionSelect<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = runtime.Types.Extensions.GetSelect<{
   id?: boolean
+  pieceBarcode?: boolean
   productId?: boolean
   type?: boolean
   quantityChanged?: boolean
@@ -569,6 +599,7 @@ export type StockTransactionSelect<ExtArgs extends runtime.Types.Extensions.Inte
 
 export type StockTransactionSelectCreateManyAndReturn<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = runtime.Types.Extensions.GetSelect<{
   id?: boolean
+  pieceBarcode?: boolean
   productId?: boolean
   type?: boolean
   quantityChanged?: boolean
@@ -580,6 +611,7 @@ export type StockTransactionSelectCreateManyAndReturn<ExtArgs extends runtime.Ty
 
 export type StockTransactionSelectUpdateManyAndReturn<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = runtime.Types.Extensions.GetSelect<{
   id?: boolean
+  pieceBarcode?: boolean
   productId?: boolean
   type?: boolean
   quantityChanged?: boolean
@@ -591,6 +623,7 @@ export type StockTransactionSelectUpdateManyAndReturn<ExtArgs extends runtime.Ty
 
 export type StockTransactionSelectScalar = {
   id?: boolean
+  pieceBarcode?: boolean
   productId?: boolean
   type?: boolean
   quantityChanged?: boolean
@@ -599,7 +632,7 @@ export type StockTransactionSelectScalar = {
   createdAt?: boolean
 }
 
-export type StockTransactionOmit<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = runtime.Types.Extensions.GetOmit<"id" | "productId" | "type" | "quantityChanged" | "resultingStock" | "note" | "createdAt", ExtArgs["result"]["stockTransaction"]>
+export type StockTransactionOmit<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = runtime.Types.Extensions.GetOmit<"id" | "pieceBarcode" | "productId" | "type" | "quantityChanged" | "resultingStock" | "note" | "createdAt", ExtArgs["result"]["stockTransaction"]>
 export type StockTransactionInclude<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = {
   product?: boolean | Prisma.ProductDefaultArgs<ExtArgs>
 }
@@ -617,6 +650,7 @@ export type $StockTransactionPayload<ExtArgs extends runtime.Types.Extensions.In
   }
   scalars: runtime.Types.Extensions.GetPayloadResult<{
     id: string
+    pieceBarcode: string | null
     productId: string
     type: $Enums.TransactionType
     quantityChanged: number
@@ -1048,6 +1082,7 @@ export interface Prisma__StockTransactionClient<T, Null = never, ExtArgs extends
  */
 export interface StockTransactionFieldRefs {
   readonly id: Prisma.FieldRef<"StockTransaction", 'String'>
+  readonly pieceBarcode: Prisma.FieldRef<"StockTransaction", 'String'>
   readonly productId: Prisma.FieldRef<"StockTransaction", 'String'>
   readonly type: Prisma.FieldRef<"StockTransaction", 'TransactionType'>
   readonly quantityChanged: Prisma.FieldRef<"StockTransaction", 'Int'>

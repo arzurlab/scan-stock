@@ -53,6 +53,7 @@ export const AnyNull = runtime.AnyNull
 export const ModelName = {
   Category: 'Category',
   Product: 'Product',
+  StockPiece: 'StockPiece',
   StockTransaction: 'StockTransaction',
   User: 'User',
   Session: 'Session',
@@ -78,6 +79,7 @@ export type TransactionIsolationLevel = (typeof TransactionIsolationLevel)[keyof
 
 export const CategoryScalarFieldEnum = {
   id: 'id',
+  code: 'code',
   name: 'name',
   color: 'color',
   createdAt: 'createdAt',
@@ -89,9 +91,13 @@ export type CategoryScalarFieldEnum = (typeof CategoryScalarFieldEnum)[keyof typ
 
 export const ProductScalarFieldEnum = {
   id: 'id',
+  code: 'code',
+  lastSerial: 'lastSerial',
   barcode: 'barcode',
   name: 'name',
   category: 'category',
+  unitType: 'unitType',
+  unitsPerBox: 'unitsPerBox',
   quantity: 'quantity',
   lowStockThreshold: 'lowStockThreshold',
   unitPrice: 'unitPrice',
@@ -102,8 +108,18 @@ export const ProductScalarFieldEnum = {
 export type ProductScalarFieldEnum = (typeof ProductScalarFieldEnum)[keyof typeof ProductScalarFieldEnum]
 
 
+export const StockPieceScalarFieldEnum = {
+  barcode: 'barcode',
+  productId: 'productId',
+  inStock: 'inStock'
+} as const
+
+export type StockPieceScalarFieldEnum = (typeof StockPieceScalarFieldEnum)[keyof typeof StockPieceScalarFieldEnum]
+
+
 export const StockTransactionScalarFieldEnum = {
   id: 'id',
+  pieceBarcode: 'pieceBarcode',
   productId: 'productId',
   type: 'type',
   quantityChanged: 'quantityChanged',

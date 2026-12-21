@@ -52,6 +52,11 @@ export type Category = Prisma.CategoryModel
  */
 export type Product = Prisma.ProductModel
 /**
+ * Model StockPiece
+ * 
+ */
+export type StockPiece = Prisma.StockPieceModel
+/**
  * Model StockTransaction
  * 
  */

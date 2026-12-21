@@ -26,9 +26,11 @@ export default function ProductsPage() {
   return (
     <div className="space-y-4">
       <div>
-        <h1 className="text-2xl font-bold tracking-tight">Products</h1>
+        <h1 className="font-heading text-2xl font-semibold tracking-tight">
+          Products
+        </h1>
         <p className="text-sm text-muted-foreground">
-          Manage your catalog, pricing, and low stock thresholds
+          Manage your catalog, packaging, pricing, and low stock thresholds
         </p>
       </div>
       <Suspense

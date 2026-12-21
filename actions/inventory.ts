@@ -1,26 +1,22 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { issuePieces, scanPieceOrSku } from "@/lib/stock-pieces";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
+import { emitInventoryChange } from "@/lib/inventory-events";
+import type { HistoryEntry } from "@/lib/history";
 import { requireEditorSession, requireSession } from "@/lib/auth-session";
 import { Prisma, type TransactionType } from "@/generated/prisma/client";
-import type {
-  ActionResult,
-  CategoryDTO,
-  DashboardData,
-  ProductDTO,
-  TransactionAction,
-  TransactionDTO,
+import {
+  getTargetParLevel,
+  type ActionResult,
+  type CategoryDTO,
+  type DashboardData,
+  type ProductDTO,
+  type TransactionAction,
+  type TransactionDTO,
 } from "@/lib/types";
-
-const DEFAULT_CATEGORIES = [
-  { name: "General", color: "slate" },
-  { name: "Electronics", color: "sky" },
-  { name: "Beverages", color: "emerald" },
-  { name: "Groceries", color: "amber" },
-  { name: "Office Supplies", color: "violet" },
-] as const;
 
 const categorySchema = z.object({
   name: z.string().trim().min(1, "Category name is required").max(80, "Name is too long"),
@@ -30,9 +26,18 @@ const categorySchema = z.object({
 });
 
 const productSchema = z.object({
-  barcode: z.string().trim().min(1, "Barcode is required").max(128, "Barcode is too long"),
+  barcode: z.string().trim().max(128).refine(
+    value => !/^\d{18}$/.test(value.replace(/[ -]/g, "")), "18-digit codes are reserved for piece labels."
+  ),
   name: z.string().trim().min(1, "Product name is required").max(160, "Name is too long"),
   category: z.string().trim().min(1, "Category is required").max(80).default("General"),
+  unitType: z.string().trim().min(1, "Unit type is required").max(32).default("pcs"),
+  unitsPerBox: z.coerce
+    .number()
+    .int("Units per box must be a whole number")
+    .min(1, "Units per box must be at least 1")
+    .max(10_000)
+    .default(1),
   quantity: z.coerce
     .number()
     .int("Quantity must be a whole number")
@@ -51,21 +56,22 @@ const productSchema = z.object({
 });
 
 const scanSchema = z.object({
-  barcode: z.string().trim().min(1, "Barcode is required").max(128),
+  barcode: z.string().trim().min(1).max(128),
   type: z.enum(["IN", "OUT"]),
-  quantity: z.coerce
-    .number()
-    .int("Quantity must be a whole number")
-    .min(1, "Quantity must be at least 1")
-    .max(100_000),
+  quantity: z.literal(1).optional(),
+  unitMode: z.literal("unit").optional(),
   note: z.string().trim().max(240).optional(),
 });
 
 function serializeProduct(p: {
   id: string;
+  code: number;
+  lastSerial: number;
   barcode: string;
   name: string;
   category: string;
+  unitType: string;
+  unitsPerBox: number;
   quantity: number;
   lowStockThreshold: number;
   unitPrice: Prisma.Decimal;
@@ -74,9 +80,13 @@ function serializeProduct(p: {
 }): ProductDTO {
   return {
     id: p.id,
+    code: p.code,
+    lastSerial: p.lastSerial,
     barcode: p.barcode,
     name: p.name,
     category: p.category,
+    unitType: p.unitType,
+    unitsPerBox: p.unitsPerBox,
     quantity: p.quantity,
     lowStockThreshold: p.lowStockThreshold,
     unitPrice: Number(p.unitPrice),
@@ -94,12 +104,13 @@ function serializeTransaction(t: {
   note: string | null;
   createdAt: Date;
   product: { name: string; barcode: string };
+  pieceBarcode?: string | null;
 }): TransactionDTO {
   return {
     id: t.id,
     productId: t.productId,
     productName: t.product.name,
-    barcode: t.product.barcode,
+    barcode: t.pieceBarcode ?? t.product.barcode,
     type: t.type,
     quantityChanged: t.quantityChanged,
     resultingStock: t.resultingStock,
@@ -113,6 +124,7 @@ function revalidateInventoryViews() {
   revalidatePath("/scan");
   revalidatePath("/products");
   revalidatePath("/history");
+  emitInventoryChange();
 }
 
 function isUniqueConstraintError(error: unknown): boolean {
@@ -162,10 +174,19 @@ export async function getDashboardData(): Promise<DashboardData> {
 
   const totalProducts = products.length;
   const totalItemsInStock = products.reduce((sum, p) => sum + p.quantity, 0);
+  const totalIndividualUnits = products.reduce(
+    (sum, p) => sum + p.quantity * Math.max(1, p.unitsPerBox),
+    0
+  );
   const totalInventoryValue = products.reduce(
     (sum, p) => sum + p.quantity * Number(p.unitPrice),
     0
   );
+  const estimatedReorderBudget = products.reduce((sum, p) => {
+    if (p.quantity > p.lowStockThreshold) return sum;
+    const targetPar = getTargetParLevel(p.lowStockThreshold);
+    return sum + Math.max(0, targetPar - p.quantity) * Number(p.unitPrice);
+  }, 0);
   const lowStockProducts = products
     .filter((p) => p.quantity <= p.lowStockThreshold)
     .map(serializeProduct);
@@ -173,12 +194,39 @@ export async function getDashboardData(): Promise<DashboardData> {
   // Build category breakdown (managed categories + any product categories)
   const colorByName = new Map(categories.map((c) => [c.name, c.color]));
   const idByName = new Map(categories.map((c) => [c.name, c.id]));
-  const agg = new Map<string, { productCount: number; totalUnits: number }>();
+  const agg = new Map<
+    string,
+    {
+      productCount: number;
+      totalUnits: number;
+      totalIndividualUnits: number;
+      totalValue: number;
+      lowStockCount: number;
+      reorderCost: number;
+    }
+  >();
 
   for (const p of products) {
-    const entry = agg.get(p.category) ?? { productCount: 0, totalUnits: 0 };
+    const unitPrice = Number(p.unitPrice);
+    const isLow = p.quantity <= p.lowStockThreshold;
+    const targetPar = getTargetParLevel(p.lowStockThreshold);
+    const reorderCost = isLow
+      ? Math.max(0, targetPar - p.quantity) * unitPrice
+      : 0;
+    const entry = agg.get(p.category) ?? {
+      productCount: 0,
+      totalUnits: 0,
+      totalIndividualUnits: 0,
+      totalValue: 0,
+      lowStockCount: 0,
+      reorderCost: 0,
+    };
     entry.productCount += 1;
     entry.totalUnits += p.quantity;
+    entry.totalIndividualUnits += p.quantity * Math.max(1, p.unitsPerBox);
+    entry.totalValue += p.quantity * unitPrice;
+    entry.lowStockCount += isLow ? 1 : 0;
+    entry.reorderCost += reorderCost;
     agg.set(p.category, entry);
   }
 
@@ -189,14 +237,20 @@ export async function getDashboardData(): Promise<DashboardData> {
       color: colorByName.get(name) ?? "slate",
       productCount: stats.productCount,
       totalUnits: stats.totalUnits,
+      totalIndividualUnits: stats.totalIndividualUnits,
+      totalValue: stats.totalValue,
+      lowStockCount: stats.lowStockCount,
+      reorderCost: stats.reorderCost,
     }))
     .sort((a, b) => b.totalUnits - a.totalUnits);
 
   return {
     totalProducts,
     totalItemsInStock,
+    totalIndividualUnits,
     totalInventoryValue,
     lowStockCount: lowStockProducts.length,
+    estimatedReorderBudget,
     lowStockProducts,
     categoryBreakdown,
     recentTransactions: recentTransactions.map(serializeTransaction),
@@ -205,14 +259,6 @@ export async function getDashboardData(): Promise<DashboardData> {
 
 export async function getCategories(): Promise<CategoryDTO[]> {
   await requireSession();
-
-  const existingCount = await prisma.category.count();
-  if (existingCount === 0) {
-    await prisma.category.createMany({
-      data: DEFAULT_CATEGORIES.map((c) => ({ name: c.name, color: c.color })),
-      skipDuplicates: true,
-    });
-  }
 
   const [categories, products] = await Promise.all([
     prisma.category.findMany({ orderBy: { name: "asc" } }),
@@ -229,6 +275,7 @@ export async function getCategories(): Promise<CategoryDTO[]> {
 
   return categories.map((c) => ({
     id: c.id,
+    code: c.code,
     name: c.name,
     color: c.color,
     productCount: stats.get(c.name)?.productCount ?? 0,
@@ -262,6 +309,7 @@ export async function createCategory(
       ok: true,
       data: {
         id: created.id,
+        code: created.code,
         name: created.name,
         color: created.color,
         productCount: 0,
@@ -281,15 +329,71 @@ export async function createCategory(
   }
 }
 
-export async function deleteCategory(id: string): Promise<ActionResult<{ id: string }>> {
+export async function updateCategory(
+  id: string,
+  previousName: string,
+  rawInput: z.input<typeof categorySchema>
+): Promise<ActionResult<{ id: string }>> {
   const denied = await checkEditorAccess();
   if (denied) return denied;
+  if (typeof id !== "string" || !id || typeof previousName !== "string" || !previousName) {
+    return { ok: false, code: "VALIDATION", error: "Select an existing category." };
+  }
+  const parsed = categorySchema.safeParse(rawInput);
+  if (!parsed.success) {
+    return { ok: false, code: "VALIDATION", error: parsed.error.issues[0].message };
+  }
   try {
-    const cat = await prisma.category.findUnique({ where: { id } });
-    if (!cat) {
-      return { ok: false, code: "NOT_FOUND", error: "Category not found." };
+    await prisma.$transaction(async tx => {
+      // Product.category stores the name. Keep the numeric code on the same
+      // category record so previously printed labels remain valid.
+      const category = await tx.category.update({
+        where: { id, name: previousName },
+        data: parsed.data,
+      });
+      if (category.name !== previousName) {
+        await tx.product.updateMany({
+          where: { category: previousName },
+          data: { category: category.name },
+        });
+      }
+    });
+    revalidateInventoryViews();
+    return { ok: true, data: { id } };
+  } catch (error) {
+    if (isUniqueConstraintError(error)) {
+      return { ok: false, code: "DUPLICATE", error: "A category with this name already exists." };
     }
-    await prisma.category.delete({ where: { id } });
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2025") {
+      return { ok: false, code: "NOT_FOUND", error: "This category changed. Reopen it and try again." };
+    }
+    console.error("updateCategory failed:", error);
+    return { ok: false, error: "Failed to update category." };
+  }
+}
+
+export async function deleteCategory(id: string, name: string): Promise<ActionResult<{ id: string }>> {
+  const denied = await checkEditorAccess();
+  if (denied) return denied;
+  if (typeof id !== "string" || !id || typeof name !== "string" || !name) {
+    return { ok: false, code: "VALIDATION", error: "Select an existing category." };
+  }
+  try {
+    const deleted = await prisma.$transaction(async tx => {
+      const locked = await tx.$queryRaw<{ id: string }[]>`
+        SELECT id FROM "Category" WHERE id = ${id} AND name = ${name} FOR UPDATE
+      `;
+      if (!locked.length) return "missing";
+      if (await tx.product.count({ where: { category: name } })) return "in-use";
+      await tx.category.delete({ where: { id, name } });
+      return "deleted";
+    });
+    if (deleted === "missing") {
+      return { ok: false, code: "NOT_FOUND", error: "This category changed. Reopen it and try again." };
+    }
+    if (deleted === "in-use") {
+      return { ok: false, error: "This category is assigned to products." };
+    }
     revalidateInventoryViews();
     return { ok: true, data: { id } };
   } catch (error) {
@@ -331,11 +435,25 @@ export async function getProductByBarcode(barcode: string): Promise<ProductDTO |
   const trimmed = barcode.trim();
   if (!trimmed) return null;
 
-  const product = await prisma.product.findUnique({
-    where: { barcode: trimmed },
+  const product = await prisma.product.findFirst({
+    where: { OR: [{ barcode: trimmed }, { pieces: { some: { barcode: trimmed.replace(/[ -]/g, "") } } }] },
   });
 
   return product ? serializeProduct(product) : null;
+}
+
+async function ensureProductCategory(tx: Prisma.TransactionClient, name: string) {
+  // Hold the category row while assigning the product so a concurrent rename
+  // or deletion can't leave a dangling category name.
+  const category = await tx.category.upsert({
+    where: { name },
+    update: {},
+    create: { name, color: "slate" },
+  });
+  const locked = await tx.$queryRaw<{ id: string }[]>`
+    SELECT id FROM "Category" WHERE id = ${category.id} AND name = ${name} FOR KEY SHARE
+  `;
+  if (!locked.length) throw new Error("CATEGORY_CHANGED");
 }
 
 export async function createProduct(
@@ -357,22 +475,22 @@ export async function createProduct(
 
   try {
     const product = await prisma.$transaction(async (tx) => {
-      await tx.category.upsert({
-        where: { name: data.category },
-        update: {},
-        create: { name: data.category, color: "slate" },
-      });
+      await ensureProductCategory(tx, data.category);
 
       const created = await tx.product.create({
         data: {
-          barcode: data.barcode,
+          barcode: data.barcode || `SKU-${crypto.randomUUID().slice(0, 12)}`,
           name: data.name,
           category: data.category,
+          unitType: data.unitType,
+          unitsPerBox: data.unitsPerBox,
           quantity: data.quantity,
           lowStockThreshold: data.lowStockThreshold,
           unitPrice: new Prisma.Decimal(data.unitPrice.toFixed(2)),
         },
       });
+
+      if (data.quantity > 0) await issuePieces(tx, created.id, data.quantity, true);
 
       if ((options?.logInitialStock ?? true) && data.quantity > 0) {
         await tx.stockTransaction.create({
@@ -386,7 +504,7 @@ export async function createProduct(
         });
       }
 
-      return created;
+      return { ...created, lastSerial: data.quantity };
     });
 
     revalidateInventoryViews();
@@ -427,37 +545,25 @@ export async function updateProduct(
       if (!existing) {
         throw new Error("PRODUCT_NOT_FOUND");
       }
+      if (existing.category !== data.category && existing.lastSerial > 0) {
+        throw new Error("LABEL_CATEGORY");
+      }
+      if (existing.quantity !== data.quantity) throw new Error("STOCK_CHANGED");
 
-      await tx.category.upsert({
-        where: { name: data.category },
-        update: {},
-        create: { name: data.category, color: "slate" },
-      });
+      await ensureProductCategory(tx, data.category);
 
       const product = await tx.product.update({
-        where: { id },
+        where: { id, category: existing.category, lastSerial: existing.lastSerial },
         data: {
-          barcode: data.barcode,
+          barcode: data.barcode || existing.barcode,
           name: data.name,
           category: data.category,
-          quantity: data.quantity,
+          unitType: data.unitType,
+          unitsPerBox: data.unitsPerBox,
           lowStockThreshold: data.lowStockThreshold,
           unitPrice: new Prisma.Decimal(data.unitPrice.toFixed(2)),
         },
       });
-
-      const delta = data.quantity - existing.quantity;
-      if (delta !== 0) {
-        await tx.stockTransaction.create({
-          data: {
-            productId: product.id,
-            type: delta > 0 ? "IN" : "OUT",
-            quantityChanged: delta,
-            resultingStock: product.quantity,
-            note: "Manual edit adjustment",
-          },
-        });
-      }
 
       return product;
     });
@@ -465,6 +571,12 @@ export async function updateProduct(
     revalidateInventoryViews();
     return { ok: true, data: serializeProduct(updated) };
   } catch (error) {
+    if (error instanceof Error && error.message === "STOCK_CHANGED") {
+      return { ok: false, error: "Use piece scans to change stock. Reopen the product if it was scanned during editing." };
+    }
+    if (error instanceof Error && error.message === "LABEL_CATEGORY") {
+      return { ok: false, error: "The category is encoded on issued labels and cannot be changed." };
+    }
     if (error instanceof Error && error.message === "PRODUCT_NOT_FOUND") {
       return { ok: false, code: "NOT_FOUND", error: "Product not found." };
     }
@@ -499,95 +611,55 @@ export async function deleteProduct(id: string): Promise<ActionResult<{ id: stri
   }
 }
 
+export async function getPieceLabels(productId: string, after = "", filter: "all" | "in" | "out" = "all") {
+  await requireSession();
+  return prisma.stockPiece.findMany({
+    where: {
+      productId, barcode: { gt: after },
+      ...(filter === "all" ? {} : { inStock: filter === "in" }),
+    },
+    orderBy: { barcode: "asc" },
+    take: 101,
+    select: { barcode: true, inStock: true },
+  });
+}
+
+export async function createPieceLabels(productId: string, count: number): Promise<ActionResult<{ first: string; count: number }>> {
+  const denied = await checkEditorAccess();
+  if (denied) return denied;
+  if (!Number.isInteger(count) || count < 1 || count > 100) {
+    return { ok: false, error: "Choose between 1 and 100 labels." };
+  }
+  const data = await prisma.$transaction(tx => issuePieces(tx, productId, count, false));
+  revalidateInventoryViews();
+  return { ok: true, data };
+}
+
 export async function scanAdjustStock(rawInput: {
   barcode: string;
   type: TransactionAction;
-  quantity: number;
+  quantity?: number;
+  unitMode?: "unit" | "box";
   note?: string;
-}): Promise<ActionResult<{ product: ProductDTO; transaction: TransactionDTO }>> {
+}): Promise<ActionResult<{ product: ProductDTO; transaction: TransactionDTO; generated: boolean }>> {
   const denied = await checkEditorAccess();
   if (denied) return denied;
   const parsed = scanSchema.safeParse(rawInput);
   if (!parsed.success) {
-    return {
-      ok: false,
-      code: "VALIDATION",
-      error: parsed.error.issues[0]?.message ?? "Invalid scan input",
-    };
+    return { ok: false, code: "VALIDATION", error: "Scan one SKU or piece label at a time." };
   }
-
-  const { barcode, type, quantity, note } = parsed.data;
-
+  const { barcode, type, note } = parsed.data;
   try {
-    const result = await prisma.$transaction(async (tx) => {
-      const product = await tx.product.findUnique({ where: { barcode } });
-      if (!product) {
-        return { kind: "NOT_FOUND" as const };
-      }
-
-      if (type === "OUT" && product.quantity < quantity) {
-        return {
-          kind: "INSUFFICIENT_STOCK" as const,
-          product: serializeProduct(product),
-        };
-      }
-
-      const delta = type === "IN" ? quantity : -quantity;
-      const updatedProduct = await tx.product.update({
-        where: { id: product.id },
-        data: {
-          quantity: {
-            increment: delta,
-          },
-        },
-      });
-
-      const createdTx = await tx.stockTransaction.create({
-        data: {
-          productId: updatedProduct.id,
-          type,
-          quantityChanged: delta,
-          resultingStock: updatedProduct.quantity,
-          note: note?.trim() || null,
-        },
-        include: {
-          product: { select: { name: true, barcode: true } },
-        },
-      });
-
-      return {
-        kind: "OK" as const,
-        product: serializeProduct(updatedProduct),
-        transaction: serializeTransaction(createdTx),
-      };
+    const result = await prisma.$transaction(async tx => {
+      const move = await scanPieceOrSku(tx, barcode, type, note);
+      if (!move.ok) return move;
+      const { product, transaction } = move;
+      return { ok: true, data: {
+        product: serializeProduct(product), transaction: serializeTransaction(transaction), generated: move.generated,
+      } } as const;
     });
-
-    if (result.kind === "NOT_FOUND") {
-      return {
-        ok: false,
-        code: "NOT_FOUND",
-        barcode,
-        error: `No product found for barcode "${barcode}".`,
-      };
-    }
-
-    if (result.kind === "INSUFFICIENT_STOCK") {
-      return {
-        ok: false,
-        code: "INSUFFICIENT_STOCK",
-        product: result.product,
-        error: `Insufficient stock for ${result.product.name}. Available: ${result.product.quantity}, requested out: ${quantity}.`,
-      };
-    }
-
-    revalidateInventoryViews();
-    return {
-      ok: true,
-      data: {
-        product: result.product,
-        transaction: result.transaction,
-      },
-    };
+    if (result.ok) revalidateInventoryViews();
+    return result;
   } catch (error) {
     console.error("scanAdjustStock failed:", error);
     return { ok: false, code: "UNKNOWN", error: "Failed to update stock." };
@@ -600,7 +672,7 @@ export async function getTransactionHistory(options?: {
   from?: string;
   to?: string;
   limit?: number;
-}): Promise<TransactionDTO[]> {
+}): Promise<HistoryEntry[]> {
   await requireSession();
   const where: Prisma.StockTransactionWhereInput = {};
 
@@ -613,6 +685,7 @@ export async function getTransactionHistory(options?: {
     where.OR = [
       { product: { name: { contains: search, mode: "insensitive" } } },
       { product: { barcode: { contains: search, mode: "insensitive" } } },
+      { pieceBarcode: { contains: search.replace(/[ -]/g, "") } },
       { note: { contains: search, mode: "insensitive" } },
     ];
   }
@@ -636,11 +709,14 @@ export async function getTransactionHistory(options?: {
   const transactions = await prisma.stockTransaction.findMany({
     where,
     include: {
-      product: { select: { name: true, barcode: true } },
+      product: { select: { name: true, barcode: true, category: true } },
     },
-    orderBy: { createdAt: "desc" },
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
     take: options?.limit ?? 200,
   });
 
-  return transactions.map(serializeTransaction);
+  return transactions.map((tx) => ({
+    ...serializeTransaction(tx),
+    category: tx.product.category,
+  }));
 }

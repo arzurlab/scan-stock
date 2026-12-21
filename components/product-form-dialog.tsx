@@ -1,10 +1,17 @@
 "use client";
 
+
 import { useState } from "react";
 import { Loader2, Plus } from "lucide-react";
 import { toast } from "sonner";
 import { createProduct, updateProduct } from "@/actions/inventory";
-import { getCategoryColorClasses, type CategoryDTO, type ProductDTO } from "@/lib/types";
+import {
+  formatStockBreakdown,
+  getCategoryColorClasses,
+  UNIT_TYPE_OPTIONS,
+  type CategoryDTO,
+  type ProductDTO,
+} from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import {
@@ -25,13 +32,12 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 
-const DEFAULT_FALLBACK_CATEGORIES = [
-  "General",
-  "Electronics",
-  "Beverages",
-  "Groceries",
-  "Office Supplies",
-];
+const PACK_PRESETS = [
+  { label: "Single (1/pc)", unitType: "pcs", unitsPerBox: "1" },
+  { label: "250ml Can (48/box)", unitType: "can", unitsPerBox: "48" },
+  { label: "500ml Btl (24/box)", unitType: "bottle", unitsPerBox: "24" },
+  { label: "Pair (1/pair)", unitType: "pair", unitsPerBox: "1" },
+] as const;
 
 interface ProductFormDialogProps {
   open: boolean;
@@ -63,24 +69,28 @@ function ProductFormBody({
   onSuccess,
 }: ProductFormBodyProps) {
   const isEditing = Boolean(initialProduct);
+  const categoryLocked = Boolean(initialProduct?.lastSerial);
 
-  const availableOptions =
-    categories && categories.length > 0
-      ? categories.map((c) => ({ name: c.name, color: c.color }))
-      : DEFAULT_FALLBACK_CATEGORIES.map((name) => ({ name, color: "slate" }));
+  const availableOptions = categories ?? [];
 
   const [barcode, setBarcode] = useState(
     initialProduct?.barcode ?? prefillBarcode
   );
   const [name, setName] = useState(initialProduct?.name ?? "");
   const [category, setCategory] = useState(
-    initialProduct?.category ?? availableOptions[0]?.name ?? "General"
+    initialProduct?.category ?? availableOptions[0]?.name ?? ""
   );
   const [customCategoryMode, setCustomCategoryMode] = useState(
-    Boolean(
+    availableOptions.length === 0 || Boolean(
       initialProduct?.category &&
         !availableOptions.some((o) => o.name === initialProduct.category)
     )
+  );
+  const [unitType, setUnitType] = useState(
+    initialProduct?.unitType ?? "pcs"
+  );
+  const [unitsPerBox, setUnitsPerBox] = useState(
+    String(initialProduct?.unitsPerBox ?? 1)
   );
   const [quantity, setQuantity] = useState(
     String(initialProduct?.quantity ?? defaultQuantity)
@@ -101,6 +111,8 @@ function ProductFormBody({
       barcode: barcode.trim(),
       name: name.trim(),
       category: category.trim() || "General",
+      unitType: unitType.trim() || "pcs",
+      unitsPerBox: Math.max(1, Number(unitsPerBox) || 1),
       quantity: Number(quantity),
       lowStockThreshold: Number(lowStockThreshold),
       unitPrice: Number(unitPrice),
@@ -134,13 +146,12 @@ function ProductFormBody({
   return (
     <form onSubmit={handleSubmit} className="space-y-4">
       <div className="space-y-1.5">
-        <Label htmlFor="prod-barcode">Barcode</Label>
+        <Label htmlFor="prod-barcode">Product reference (SKU)</Label>
         <Input
           id="prod-barcode"
           value={barcode}
           onChange={(e) => setBarcode(e.target.value)}
-          placeholder="e.g. 0123456789012"
-          required
+          placeholder="Leave blank to generate a reference"
           autoComplete="off"
           className="h-11 rounded-xl font-mono"
         />
@@ -152,16 +163,89 @@ function ProductFormBody({
           id="prod-name"
           value={name}
           onChange={(e) => setName(e.target.value)}
-          placeholder="e.g. AA Alkaline Batteries (4-pack)"
+          placeholder="e.g. Mineral Water 250ml, Cotton T-Shirt..."
           required
           className="h-11 rounded-xl"
         />
+      </div>
+
+      <div className="space-y-2 rounded-xl border border-border/70 bg-muted/35 p-3">
+        <div className="flex items-center justify-between gap-2">
+          <Label className="text-xs font-semibold">Packaging &amp; Unit</Label>
+          <span className="text-[11px] text-muted-foreground">
+            Quick presets
+          </span>
+        </div>
+        <div className="flex flex-wrap gap-1.5">
+          {PACK_PRESETS.map((preset) => {
+            const active =
+              unitType === preset.unitType && unitsPerBox === preset.unitsPerBox;
+            return (
+              <button
+                key={preset.label}
+                type="button"
+                onClick={() => {
+                  setUnitType(preset.unitType);
+                  setUnitsPerBox(preset.unitsPerBox);
+                }}
+                className={cn(
+                  "rounded-lg border px-2 py-1 text-[11px] font-medium transition-colors",
+                  active
+                    ? "border-primary bg-primary text-primary-foreground"
+                    : "border-border bg-background text-muted-foreground hover:text-foreground"
+                )}
+              >
+                {preset.label}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="grid grid-cols-2 gap-2.5 pt-1">
+          <div className="space-y-1">
+            <Label htmlFor="prod-unit-type" className="text-xs">
+              Unit Type
+            </Label>
+            <Select
+              value={unitType}
+              onValueChange={(value) => setUnitType(value ?? "pcs")}
+            >
+              <SelectTrigger id="prod-unit-type" className="h-10 w-full rounded-xl bg-background">
+                <SelectValue placeholder="Unit type" />
+              </SelectTrigger>
+              <SelectContent>
+                {UNIT_TYPE_OPTIONS.map((opt) => (
+                  <SelectItem key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="space-y-1">
+            <Label htmlFor="prod-units-per-box" className="text-xs">
+              Units per Box
+            </Label>
+            <Input
+              id="prod-units-per-box"
+              type="number"
+              min={1}
+              max={10000}
+              step={1}
+              value={unitsPerBox}
+              onChange={(e) => setUnitsPerBox(e.target.value)}
+              required
+              className="h-10 rounded-xl bg-background tabular-nums"
+            />
+          </div>
+        </div>
       </div>
 
       <div className="space-y-1.5">
         <div className="flex items-center justify-between">
           <Label htmlFor="prod-category">Category</Label>
           <button
+            hidden={categoryLocked || !availableOptions.length}
             type="button"
             onClick={() => {
               setCustomCategoryMode((prev) => {
@@ -189,6 +273,7 @@ function ProductFormBody({
         {customCategoryMode ? (
           <Input
             id="prod-category"
+            readOnly={categoryLocked}
             value={category}
             onChange={(e) => setCategory(e.target.value)}
             placeholder="Type new category name..."
@@ -198,6 +283,7 @@ function ProductFormBody({
         ) : (
           <Select
             value={category}
+            disabled={categoryLocked}
             onValueChange={(value) => setCategory(value ?? "General")}
           >
             <SelectTrigger id="prod-category" className="h-11 w-full rounded-xl">
@@ -224,9 +310,10 @@ function ProductFormBody({
 
       <div className="grid grid-cols-3 gap-3">
         <div className="space-y-1.5">
-          <Label htmlFor="prod-qty">Quantity</Label>
+          <Label htmlFor="prod-qty">Quantity ({unitType})</Label>
           <Input
             id="prod-qty"
+            readOnly={isEditing}
             type="number"
             min={0}
             step={1}
@@ -263,6 +350,20 @@ function ProductFormBody({
           />
         </div>
       </div>
+
+      {Number(unitsPerBox) > 1 && (
+        <p className="text-xs text-muted-foreground tabular-nums">
+          Pack summary:{" "}
+          <span className="font-semibold text-foreground">
+            {formatStockBreakdown(
+              Math.max(0, Number(quantity) || 0),
+              unitType,
+              Math.max(1, Number(unitsPerBox) || 1)
+            )}
+          </span>{" "}
+          · {unitsPerBox} per box
+        </p>
+      )}
 
       <DialogFooter className="pt-2">
         <Button
@@ -307,8 +408,8 @@ export function ProductFormDialog({
           <DialogDescription>
             {description ??
               (isEditing
-                ? "Update product details or adjust the current stock level."
-                : "Add a new barcode item to your inventory.")}
+                ? "Scan piece labels to change stock. The category is fixed once labels are issued."
+                : "Opening stock gets one label per piece. Use Labels on the product to print them.")}
           </DialogDescription>
         </DialogHeader>
 

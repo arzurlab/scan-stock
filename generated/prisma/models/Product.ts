@@ -27,12 +27,18 @@ export type AggregateProduct = {
 }
 
 export type ProductAvgAggregateOutputType = {
+  code: number | null
+  lastSerial: number | null
+  unitsPerBox: number | null
   quantity: number | null
   lowStockThreshold: number | null
   unitPrice: runtime.Decimal | null
 }
 
 export type ProductSumAggregateOutputType = {
+  code: number | null
+  lastSerial: number | null
+  unitsPerBox: number | null
   quantity: number | null
   lowStockThreshold: number | null
   unitPrice: runtime.Decimal | null
@@ -40,9 +46,13 @@ export type ProductSumAggregateOutputType = {
 
 export type ProductMinAggregateOutputType = {
   id: string | null
+  code: number | null
+  lastSerial: number | null
   barcode: string | null
   name: string | null
   category: string | null
+  unitType: string | null
+  unitsPerBox: number | null
   quantity: number | null
   lowStockThreshold: number | null
   unitPrice: runtime.Decimal | null
@@ -52,9 +62,13 @@ export type ProductMinAggregateOutputType = {
 
 export type ProductMaxAggregateOutputType = {
   id: string | null
+  code: number | null
+  lastSerial: number | null
   barcode: string | null
   name: string | null
   category: string | null
+  unitType: string | null
+  unitsPerBox: number | null
   quantity: number | null
   lowStockThreshold: number | null
   unitPrice: runtime.Decimal | null
@@ -64,9 +78,13 @@ export type ProductMaxAggregateOutputType = {
 
 export type ProductCountAggregateOutputType = {
   id: number
+  code: number
+  lastSerial: number
   barcode: number
   name: number
   category: number
+  unitType: number
+  unitsPerBox: number
   quantity: number
   lowStockThreshold: number
   unitPrice: number
@@ -77,12 +95,18 @@ export type ProductCountAggregateOutputType = {
 
 
 export type ProductAvgAggregateInputType = {
+  code?: true
+  lastSerial?: true
+  unitsPerBox?: true
   quantity?: true
   lowStockThreshold?: true
   unitPrice?: true
 }
 
 export type ProductSumAggregateInputType = {
+  code?: true
+  lastSerial?: true
+  unitsPerBox?: true
   quantity?: true
   lowStockThreshold?: true
   unitPrice?: true
@@ -90,9 +114,13 @@ export type ProductSumAggregateInputType = {
 
 export type ProductMinAggregateInputType = {
   id?: true
+  code?: true
+  lastSerial?: true
   barcode?: true
   name?: true
   category?: true
+  unitType?: true
+  unitsPerBox?: true
   quantity?: true
   lowStockThreshold?: true
   unitPrice?: true
@@ -102,9 +130,13 @@ export type ProductMinAggregateInputType = {
 
 export type ProductMaxAggregateInputType = {
   id?: true
+  code?: true
+  lastSerial?: true
   barcode?: true
   name?: true
   category?: true
+  unitType?: true
+  unitsPerBox?: true
   quantity?: true
   lowStockThreshold?: true
   unitPrice?: true
@@ -114,9 +146,13 @@ export type ProductMaxAggregateInputType = {
 
 export type ProductCountAggregateInputType = {
   id?: true
+  code?: true
+  lastSerial?: true
   barcode?: true
   name?: true
   category?: true
+  unitType?: true
+  unitsPerBox?: true
   quantity?: true
   lowStockThreshold?: true
   unitPrice?: true
@@ -213,9 +249,13 @@ export type ProductGroupByArgs<ExtArgs extends runtime.Types.Extensions.Internal
 
 export type ProductGroupByOutputType = {
   id: string
+  code: number
+  lastSerial: number
   barcode: string
   name: string
   category: string
+  unitType: string
+  unitsPerBox: number
   quantity: number
   lowStockThreshold: number
   unitPrice: runtime.Decimal
@@ -248,51 +288,70 @@ export type ProductWhereInput = {
   OR?: Prisma.ProductWhereInput[]
   NOT?: Prisma.ProductWhereInput | Prisma.ProductWhereInput[]
   id?: Prisma.StringFilter<"Product"> | string
+  code?: Prisma.IntFilter<"Product"> | number
+  lastSerial?: Prisma.IntFilter<"Product"> | number
   barcode?: Prisma.StringFilter<"Product"> | string
   name?: Prisma.StringFilter<"Product"> | string
   category?: Prisma.StringFilter<"Product"> | string
+  unitType?: Prisma.StringFilter<"Product"> | string
+  unitsPerBox?: Prisma.IntFilter<"Product"> | number
   quantity?: Prisma.IntFilter<"Product"> | number
   lowStockThreshold?: Prisma.IntFilter<"Product"> | number
   unitPrice?: Prisma.DecimalFilter<"Product"> | runtime.Decimal | runtime.DecimalJsLike | number | string
   createdAt?: Prisma.DateTimeFilter<"Product"> | Date | string
   updatedAt?: Prisma.DateTimeFilter<"Product"> | Date | string
+  pieces?: Prisma.StockPieceListRelationFilter
   transactions?: Prisma.StockTransactionListRelationFilter
 }
 
 export type ProductOrderByWithRelationInput = {
   id?: Prisma.SortOrder
+  code?: Prisma.SortOrder
+  lastSerial?: Prisma.SortOrder
   barcode?: Prisma.SortOrder
   name?: Prisma.SortOrder
   category?: Prisma.SortOrder
+  unitType?: Prisma.SortOrder
+  unitsPerBox?: Prisma.SortOrder
   quantity?: Prisma.SortOrder
   lowStockThreshold?: Prisma.SortOrder
   unitPrice?: Prisma.SortOrder
   createdAt?: Prisma.SortOrder
   updatedAt?: Prisma.SortOrder
+  pieces?: Prisma.StockPieceOrderByRelationAggregateInput
   transactions?: Prisma.StockTransactionOrderByRelationAggregateInput
 }
 
 export type ProductWhereUniqueInput = Prisma.AtLeast<{
   id?: string
+  code?: number
   barcode?: string
   AND?: Prisma.ProductWhereInput | Prisma.ProductWhereInput[]
   OR?: Prisma.ProductWhereInput[]
   NOT?: Prisma.ProductWhereInput | Prisma.ProductWhereInput[]
+  lastSerial?: Prisma.IntFilter<"Product"> | number
   name?: Prisma.StringFilter<"Product"> | string
   category?: Prisma.StringFilter<"Product"> | string
+  unitType?: Prisma.StringFilter<"Product"> | string
+  unitsPerBox?: Prisma.IntFilter<"Product"> | number
   quantity?: Prisma.IntFilter<"Product"> | number
   lowStockThreshold?: Prisma.IntFilter<"Product"> | number
   unitPrice?: Prisma.DecimalFilter<"Product"> | runtime.Decimal | runtime.DecimalJsLike | number | string
   createdAt?: Prisma.DateTimeFilter<"Product"> | Date | string
   updatedAt?: Prisma.DateTimeFilter<"Product"> | Date | string
+  pieces?: Prisma.StockPieceListRelationFilter
   transactions?: Prisma.StockTransactionListRelationFilter
-}, "id" | "barcode">
+}, "id" | "code" | "barcode">
 
 export type ProductOrderByWithAggregationInput = {
   id?: Prisma.SortOrder
+  code?: Prisma.SortOrder
+  lastSerial?: Prisma.SortOrder
   barcode?: Prisma.SortOrder
   name?: Prisma.SortOrder
   category?: Prisma.SortOrder
+  unitType?: Prisma.SortOrder
+  unitsPerBox?: Prisma.SortOrder
   quantity?: Prisma.SortOrder
   lowStockThreshold?: Prisma.SortOrder
   unitPrice?: Prisma.SortOrder
@@ -310,9 +369,13 @@ export type ProductScalarWhereWithAggregatesInput = {
   OR?: Prisma.ProductScalarWhereWithAggregatesInput[]
   NOT?: Prisma.ProductScalarWhereWithAggregatesInput | Prisma.ProductScalarWhereWithAggregatesInput[]
   id?: Prisma.StringWithAggregatesFilter<"Product"> | string
+  code?: Prisma.IntWithAggregatesFilter<"Product"> | number
+  lastSerial?: Prisma.IntWithAggregatesFilter<"Product"> | number
   barcode?: Prisma.StringWithAggregatesFilter<"Product"> | string
   name?: Prisma.StringWithAggregatesFilter<"Product"> | string
   category?: Prisma.StringWithAggregatesFilter<"Product"> | string
+  unitType?: Prisma.StringWithAggregatesFilter<"Product"> | string
+  unitsPerBox?: Prisma.IntWithAggregatesFilter<"Product"> | number
   quantity?: Prisma.IntWithAggregatesFilter<"Product"> | number
   lowStockThreshold?: Prisma.IntWithAggregatesFilter<"Product"> | number
   unitPrice?: Prisma.DecimalWithAggregatesFilter<"Product"> | runtime.Decimal | runtime.DecimalJsLike | number | string
@@ -322,61 +385,84 @@ export type ProductScalarWhereWithAggregatesInput = {
 
 export type ProductCreateInput = {
   id?: string
+  code?: number
+  lastSerial?: number
   barcode: string
   name: string
   category?: string
+  unitType?: string
+  unitsPerBox?: number
   quantity?: number
   lowStockThreshold?: number
   unitPrice?: runtime.Decimal | runtime.DecimalJsLike | number | string
   createdAt?: Date | string
   updatedAt?: Date | string
+  pieces?: Prisma.StockPieceCreateNestedManyWithoutProductInput
   transactions?: Prisma.StockTransactionCreateNestedManyWithoutProductInput
 }
 
 export type ProductUncheckedCreateInput = {
   id?: string
+  code?: number
+  lastSerial?: number
   barcode: string
   name: string
   category?: string
+  unitType?: string
+  unitsPerBox?: number
   quantity?: number
   lowStockThreshold?: number
   unitPrice?: runtime.Decimal | runtime.DecimalJsLike | number | string
   createdAt?: Date | string
   updatedAt?: Date | string
+  pieces?: Prisma.StockPieceUncheckedCreateNestedManyWithoutProductInput
   transactions?: Prisma.StockTransactionUncheckedCreateNestedManyWithoutProductInput
 }
 
 export type ProductUpdateInput = {
   id?: Prisma.StringFieldUpdateOperationsInput | string
+  lastSerial?: Prisma.IntFieldUpdateOperationsInput | number
   barcode?: Prisma.StringFieldUpdateOperationsInput | string
   name?: Prisma.StringFieldUpdateOperationsInput | string
   category?: Prisma.StringFieldUpdateOperationsInput | string
+  unitType?: Prisma.StringFieldUpdateOperationsInput | string
+  unitsPerBox?: Prisma.IntFieldUpdateOperationsInput | number
   quantity?: Prisma.IntFieldUpdateOperationsInput | number
   lowStockThreshold?: Prisma.IntFieldUpdateOperationsInput | number
   unitPrice?: Prisma.DecimalFieldUpdateOperationsInput | runtime.Decimal | runtime.DecimalJsLike | number | string
   createdAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   updatedAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
+  pieces?: Prisma.StockPieceUpdateManyWithoutProductNestedInput
   transactions?: Prisma.StockTransactionUpdateManyWithoutProductNestedInput
 }
 
 export type ProductUncheckedUpdateInput = {
   id?: Prisma.StringFieldUpdateOperationsInput | string
+  code?: Prisma.IntFieldUpdateOperationsInput | number
+  lastSerial?: Prisma.IntFieldUpdateOperationsInput | number
   barcode?: Prisma.StringFieldUpdateOperationsInput | string
   name?: Prisma.StringFieldUpdateOperationsInput | string
   category?: Prisma.StringFieldUpdateOperationsInput | string
+  unitType?: Prisma.StringFieldUpdateOperationsInput | string
+  unitsPerBox?: Prisma.IntFieldUpdateOperationsInput | number
   quantity?: Prisma.IntFieldUpdateOperationsInput | number
   lowStockThreshold?: Prisma.IntFieldUpdateOperationsInput | number
   unitPrice?: Prisma.DecimalFieldUpdateOperationsInput | runtime.Decimal | runtime.DecimalJsLike | number | string
   createdAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   updatedAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
+  pieces?: Prisma.StockPieceUncheckedUpdateManyWithoutProductNestedInput
   transactions?: Prisma.StockTransactionUncheckedUpdateManyWithoutProductNestedInput
 }
 
 export type ProductCreateManyInput = {
   id?: string
+  code?: number
+  lastSerial?: number
   barcode: string
   name: string
   category?: string
+  unitType?: string
+  unitsPerBox?: number
   quantity?: number
   lowStockThreshold?: number
   unitPrice?: runtime.Decimal | runtime.DecimalJsLike | number | string
@@ -386,9 +472,12 @@ export type ProductCreateManyInput = {
 
 export type ProductUpdateManyMutationInput = {
   id?: Prisma.StringFieldUpdateOperationsInput | string
+  lastSerial?: Prisma.IntFieldUpdateOperationsInput | number
   barcode?: Prisma.StringFieldUpdateOperationsInput | string
   name?: Prisma.StringFieldUpdateOperationsInput | string
   category?: Prisma.StringFieldUpdateOperationsInput | string
+  unitType?: Prisma.StringFieldUpdateOperationsInput | string
+  unitsPerBox?: Prisma.IntFieldUpdateOperationsInput | number
   quantity?: Prisma.IntFieldUpdateOperationsInput | number
   lowStockThreshold?: Prisma.IntFieldUpdateOperationsInput | number
   unitPrice?: Prisma.DecimalFieldUpdateOperationsInput | runtime.Decimal | runtime.DecimalJsLike | number | string
@@ -398,9 +487,13 @@ export type ProductUpdateManyMutationInput = {
 
 export type ProductUncheckedUpdateManyInput = {
   id?: Prisma.StringFieldUpdateOperationsInput | string
+  code?: Prisma.IntFieldUpdateOperationsInput | number
+  lastSerial?: Prisma.IntFieldUpdateOperationsInput | number
   barcode?: Prisma.StringFieldUpdateOperationsInput | string
   name?: Prisma.StringFieldUpdateOperationsInput | string
   category?: Prisma.StringFieldUpdateOperationsInput | string
+  unitType?: Prisma.StringFieldUpdateOperationsInput | string
+  unitsPerBox?: Prisma.IntFieldUpdateOperationsInput | number
   quantity?: Prisma.IntFieldUpdateOperationsInput | number
   lowStockThreshold?: Prisma.IntFieldUpdateOperationsInput | number
   unitPrice?: Prisma.DecimalFieldUpdateOperationsInput | runtime.Decimal | runtime.DecimalJsLike | number | string
@@ -410,9 +503,13 @@ export type ProductUncheckedUpdateManyInput = {
 
 export type ProductCountOrderByAggregateInput = {
   id?: Prisma.SortOrder
+  code?: Prisma.SortOrder
+  lastSerial?: Prisma.SortOrder
   barcode?: Prisma.SortOrder
   name?: Prisma.SortOrder
   category?: Prisma.SortOrder
+  unitType?: Prisma.SortOrder
+  unitsPerBox?: Prisma.SortOrder
   quantity?: Prisma.SortOrder
   lowStockThreshold?: Prisma.SortOrder
   unitPrice?: Prisma.SortOrder
@@ -421,6 +518,9 @@ export type ProductCountOrderByAggregateInput = {
 }
 
 export type ProductAvgOrderByAggregateInput = {
+  code?: Prisma.SortOrder
+  lastSerial?: Prisma.SortOrder
+  unitsPerBox?: Prisma.SortOrder
   quantity?: Prisma.SortOrder
   lowStockThreshold?: Prisma.SortOrder
   unitPrice?: Prisma.SortOrder
@@ -428,9 +528,13 @@ export type ProductAvgOrderByAggregateInput = {
 
 export type ProductMaxOrderByAggregateInput = {
   id?: Prisma.SortOrder
+  code?: Prisma.SortOrder
+  lastSerial?: Prisma.SortOrder
   barcode?: Prisma.SortOrder
   name?: Prisma.SortOrder
   category?: Prisma.SortOrder
+  unitType?: Prisma.SortOrder
+  unitsPerBox?: Prisma.SortOrder
   quantity?: Prisma.SortOrder
   lowStockThreshold?: Prisma.SortOrder
   unitPrice?: Prisma.SortOrder
@@ -440,9 +544,13 @@ export type ProductMaxOrderByAggregateInput = {
 
 export type ProductMinOrderByAggregateInput = {
   id?: Prisma.SortOrder
+  code?: Prisma.SortOrder
+  lastSerial?: Prisma.SortOrder
   barcode?: Prisma.SortOrder
   name?: Prisma.SortOrder
   category?: Prisma.SortOrder
+  unitType?: Prisma.SortOrder
+  unitsPerBox?: Prisma.SortOrder
   quantity?: Prisma.SortOrder
   lowStockThreshold?: Prisma.SortOrder
   unitPrice?: Prisma.SortOrder
@@ -451,6 +559,9 @@ export type ProductMinOrderByAggregateInput = {
 }
 
 export type ProductSumOrderByAggregateInput = {
+  code?: Prisma.SortOrder
+  lastSerial?: Prisma.SortOrder
+  unitsPerBox?: Prisma.SortOrder
   quantity?: Prisma.SortOrder
   lowStockThreshold?: Prisma.SortOrder
   unitPrice?: Prisma.SortOrder
@@ -461,20 +572,26 @@ export type ProductScalarRelationFilter = {
   isNot?: Prisma.ProductWhereInput
 }
 
-export type IntFieldUpdateOperationsInput = {
-  set?: number
-  increment?: number
-  decrement?: number
-  multiply?: number
-  divide?: number
-}
-
 export type DecimalFieldUpdateOperationsInput = {
   set?: runtime.Decimal | runtime.DecimalJsLike | number | string
   increment?: runtime.Decimal | runtime.DecimalJsLike | number | string
   decrement?: runtime.Decimal | runtime.DecimalJsLike | number | string
   multiply?: runtime.Decimal | runtime.DecimalJsLike | number | string
   divide?: runtime.Decimal | runtime.DecimalJsLike | number | string
+}
+
+export type ProductCreateNestedOneWithoutPiecesInput = {
+  create?: Prisma.XOR<Prisma.ProductCreateWithoutPiecesInput, Prisma.ProductUncheckedCreateWithoutPiecesInput>
+  connectOrCreate?: Prisma.ProductCreateOrConnectWithoutPiecesInput
+  connect?: Prisma.ProductWhereUniqueInput
+}
+
+export type ProductUpdateOneRequiredWithoutPiecesNestedInput = {
+  create?: Prisma.XOR<Prisma.ProductCreateWithoutPiecesInput, Prisma.ProductUncheckedCreateWithoutPiecesInput>
+  connectOrCreate?: Prisma.ProductCreateOrConnectWithoutPiecesInput
+  upsert?: Prisma.ProductUpsertWithoutPiecesInput
+  connect?: Prisma.ProductWhereUniqueInput
+  update?: Prisma.XOR<Prisma.XOR<Prisma.ProductUpdateToOneWithWhereWithoutPiecesInput, Prisma.ProductUpdateWithoutPiecesInput>, Prisma.ProductUncheckedUpdateWithoutPiecesInput>
 }
 
 export type ProductCreateNestedOneWithoutTransactionsInput = {
@@ -491,28 +608,121 @@ export type ProductUpdateOneRequiredWithoutTransactionsNestedInput = {
   update?: Prisma.XOR<Prisma.XOR<Prisma.ProductUpdateToOneWithWhereWithoutTransactionsInput, Prisma.ProductUpdateWithoutTransactionsInput>, Prisma.ProductUncheckedUpdateWithoutTransactionsInput>
 }
 
-export type ProductCreateWithoutTransactionsInput = {
+export type ProductCreateWithoutPiecesInput = {
   id?: string
+  code?: number
+  lastSerial?: number
   barcode: string
   name: string
   category?: string
+  unitType?: string
+  unitsPerBox?: number
   quantity?: number
   lowStockThreshold?: number
   unitPrice?: runtime.Decimal | runtime.DecimalJsLike | number | string
   createdAt?: Date | string
   updatedAt?: Date | string
+  transactions?: Prisma.StockTransactionCreateNestedManyWithoutProductInput
+}
+
+export type ProductUncheckedCreateWithoutPiecesInput = {
+  id?: string
+  code?: number
+  lastSerial?: number
+  barcode: string
+  name: string
+  category?: string
+  unitType?: string
+  unitsPerBox?: number
+  quantity?: number
+  lowStockThreshold?: number
+  unitPrice?: runtime.Decimal | runtime.DecimalJsLike | number | string
+  createdAt?: Date | string
+  updatedAt?: Date | string
+  transactions?: Prisma.StockTransactionUncheckedCreateNestedManyWithoutProductInput
+}
+
+export type ProductCreateOrConnectWithoutPiecesInput = {
+  where: Prisma.ProductWhereUniqueInput
+  create: Prisma.XOR<Prisma.ProductCreateWithoutPiecesInput, Prisma.ProductUncheckedCreateWithoutPiecesInput>
+}
+
+export type ProductUpsertWithoutPiecesInput = {
+  update: Prisma.XOR<Prisma.ProductUpdateWithoutPiecesInput, Prisma.ProductUncheckedUpdateWithoutPiecesInput>
+  create: Prisma.XOR<Prisma.ProductCreateWithoutPiecesInput, Prisma.ProductUncheckedCreateWithoutPiecesInput>
+  where?: Prisma.ProductWhereInput
+}
+
+export type ProductUpdateToOneWithWhereWithoutPiecesInput = {
+  where?: Prisma.ProductWhereInput
+  data: Prisma.XOR<Prisma.ProductUpdateWithoutPiecesInput, Prisma.ProductUncheckedUpdateWithoutPiecesInput>
+}
+
+export type ProductUpdateWithoutPiecesInput = {
+  id?: Prisma.StringFieldUpdateOperationsInput | string
+  lastSerial?: Prisma.IntFieldUpdateOperationsInput | number
+  barcode?: Prisma.StringFieldUpdateOperationsInput | string
+  name?: Prisma.StringFieldUpdateOperationsInput | string
+  category?: Prisma.StringFieldUpdateOperationsInput | string
+  unitType?: Prisma.StringFieldUpdateOperationsInput | string
+  unitsPerBox?: Prisma.IntFieldUpdateOperationsInput | number
+  quantity?: Prisma.IntFieldUpdateOperationsInput | number
+  lowStockThreshold?: Prisma.IntFieldUpdateOperationsInput | number
+  unitPrice?: Prisma.DecimalFieldUpdateOperationsInput | runtime.Decimal | runtime.DecimalJsLike | number | string
+  createdAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
+  updatedAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
+  transactions?: Prisma.StockTransactionUpdateManyWithoutProductNestedInput
+}
+
+export type ProductUncheckedUpdateWithoutPiecesInput = {
+  id?: Prisma.StringFieldUpdateOperationsInput | string
+  code?: Prisma.IntFieldUpdateOperationsInput | number
+  lastSerial?: Prisma.IntFieldUpdateOperationsInput | number
+  barcode?: Prisma.StringFieldUpdateOperationsInput | string
+  name?: Prisma.StringFieldUpdateOperationsInput | string
+  category?: Prisma.StringFieldUpdateOperationsInput | string
+  unitType?: Prisma.StringFieldUpdateOperationsInput | string
+  unitsPerBox?: Prisma.IntFieldUpdateOperationsInput | number
+  quantity?: Prisma.IntFieldUpdateOperationsInput | number
+  lowStockThreshold?: Prisma.IntFieldUpdateOperationsInput | number
+  unitPrice?: Prisma.DecimalFieldUpdateOperationsInput | runtime.Decimal | runtime.DecimalJsLike | number | string
+  createdAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
+  updatedAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
+  transactions?: Prisma.StockTransactionUncheckedUpdateManyWithoutProductNestedInput
+}
+
+export type ProductCreateWithoutTransactionsInput = {
+  id?: string
+  code?: number
+  lastSerial?: number
+  barcode: string
+  name: string
+  category?: string
+  unitType?: string
+  unitsPerBox?: number
+  quantity?: number
+  lowStockThreshold?: number
+  unitPrice?: runtime.Decimal | runtime.DecimalJsLike | number | string
+  createdAt?: Date | string
+  updatedAt?: Date | string
+  pieces?: Prisma.StockPieceCreateNestedManyWithoutProductInput
 }
 
 export type ProductUncheckedCreateWithoutTransactionsInput = {
   id?: string
+  code?: number
+  lastSerial?: number
   barcode: string
   name: string
   category?: string
+  unitType?: string
+  unitsPerBox?: number
   quantity?: number
   lowStockThreshold?: number
   unitPrice?: runtime.Decimal | runtime.DecimalJsLike | number | string
   createdAt?: Date | string
   updatedAt?: Date | string
+  pieces?: Prisma.StockPieceUncheckedCreateNestedManyWithoutProductInput
 }
 
 export type ProductCreateOrConnectWithoutTransactionsInput = {
@@ -533,26 +743,35 @@ export type ProductUpdateToOneWithWhereWithoutTransactionsInput = {
 
 export type ProductUpdateWithoutTransactionsInput = {
   id?: Prisma.StringFieldUpdateOperationsInput | string
+  lastSerial?: Prisma.IntFieldUpdateOperationsInput | number
   barcode?: Prisma.StringFieldUpdateOperationsInput | string
   name?: Prisma.StringFieldUpdateOperationsInput | string
   category?: Prisma.StringFieldUpdateOperationsInput | string
+  unitType?: Prisma.StringFieldUpdateOperationsInput | string
+  unitsPerBox?: Prisma.IntFieldUpdateOperationsInput | number
   quantity?: Prisma.IntFieldUpdateOperationsInput | number
   lowStockThreshold?: Prisma.IntFieldUpdateOperationsInput | number
   unitPrice?: Prisma.DecimalFieldUpdateOperationsInput | runtime.Decimal | runtime.DecimalJsLike | number | string
   createdAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   updatedAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
+  pieces?: Prisma.StockPieceUpdateManyWithoutProductNestedInput
 }
 
 export type ProductUncheckedUpdateWithoutTransactionsInput = {
   id?: Prisma.StringFieldUpdateOperationsInput | string
+  code?: Prisma.IntFieldUpdateOperationsInput | number
+  lastSerial?: Prisma.IntFieldUpdateOperationsInput | number
   barcode?: Prisma.StringFieldUpdateOperationsInput | string
   name?: Prisma.StringFieldUpdateOperationsInput | string
   category?: Prisma.StringFieldUpdateOperationsInput | string
+  unitType?: Prisma.StringFieldUpdateOperationsInput | string
+  unitsPerBox?: Prisma.IntFieldUpdateOperationsInput | number
   quantity?: Prisma.IntFieldUpdateOperationsInput | number
   lowStockThreshold?: Prisma.IntFieldUpdateOperationsInput | number
   unitPrice?: Prisma.DecimalFieldUpdateOperationsInput | runtime.Decimal | runtime.DecimalJsLike | number | string
   createdAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   updatedAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
+  pieces?: Prisma.StockPieceUncheckedUpdateManyWithoutProductNestedInput
 }
 
 
@@ -561,10 +780,12 @@ export type ProductUncheckedUpdateWithoutTransactionsInput = {
  */
 
 export type ProductCountOutputType = {
+  pieces: number
   transactions: number
 }
 
 export type ProductCountOutputTypeSelect<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = {
+  pieces?: boolean | ProductCountOutputTypeCountPiecesArgs
   transactions?: boolean | ProductCountOutputTypeCountTransactionsArgs
 }
 
@@ -581,6 +802,13 @@ export type ProductCountOutputTypeDefaultArgs<ExtArgs extends runtime.Types.Exte
 /**
  * ProductCountOutputType without action
  */
+export type ProductCountOutputTypeCountPiecesArgs<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = {
+  where?: Prisma.StockPieceWhereInput
+}
+
+/**
+ * ProductCountOutputType without action
+ */
 export type ProductCountOutputTypeCountTransactionsArgs<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = {
   where?: Prisma.StockTransactionWhereInput
 }
@@ -588,23 +816,32 @@ export type ProductCountOutputTypeCountTransactionsArgs<ExtArgs extends runtime.
 
 export type ProductSelect<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = runtime.Types.Extensions.GetSelect<{
   id?: boolean
+  code?: boolean
+  lastSerial?: boolean
   barcode?: boolean
   name?: boolean
   category?: boolean
+  unitType?: boolean
+  unitsPerBox?: boolean
   quantity?: boolean
   lowStockThreshold?: boolean
   unitPrice?: boolean
   createdAt?: boolean
   updatedAt?: boolean
+  pieces?: boolean | Prisma.Product$piecesArgs<ExtArgs>
   transactions?: boolean | Prisma.Product$transactionsArgs<ExtArgs>
   _count?: boolean | Prisma.ProductCountOutputTypeDefaultArgs<ExtArgs>
 }, ExtArgs["result"]["product"]>
 
 export type ProductSelectCreateManyAndReturn<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = runtime.Types.Extensions.GetSelect<{
   id?: boolean
+  code?: boolean
+  lastSerial?: boolean
   barcode?: boolean
   name?: boolean
   category?: boolean
+  unitType?: boolean
+  unitsPerBox?: boolean
   quantity?: boolean
   lowStockThreshold?: boolean
   unitPrice?: boolean
@@ -614,9 +851,13 @@ export type ProductSelectCreateManyAndReturn<ExtArgs extends runtime.Types.Exten
 
 export type ProductSelectUpdateManyAndReturn<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = runtime.Types.Extensions.GetSelect<{
   id?: boolean
+  code?: boolean
+  lastSerial?: boolean
   barcode?: boolean
   name?: boolean
   category?: boolean
+  unitType?: boolean
+  unitsPerBox?: boolean
   quantity?: boolean
   lowStockThreshold?: boolean
   unitPrice?: boolean
@@ -626,9 +867,13 @@ export type ProductSelectUpdateManyAndReturn<ExtArgs extends runtime.Types.Exten
 
 export type ProductSelectScalar = {
   id?: boolean
+  code?: boolean
+  lastSerial?: boolean
   barcode?: boolean
   name?: boolean
   category?: boolean
+  unitType?: boolean
+  unitsPerBox?: boolean
   quantity?: boolean
   lowStockThreshold?: boolean
   unitPrice?: boolean
@@ -636,8 +881,9 @@ export type ProductSelectScalar = {
   updatedAt?: boolean
 }
 
-export type ProductOmit<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = runtime.Types.Extensions.GetOmit<"id" | "barcode" | "name" | "category" | "quantity" | "lowStockThreshold" | "unitPrice" | "createdAt" | "updatedAt", ExtArgs["result"]["product"]>
+export type ProductOmit<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = runtime.Types.Extensions.GetOmit<"id" | "code" | "lastSerial" | "barcode" | "name" | "category" | "unitType" | "unitsPerBox" | "quantity" | "lowStockThreshold" | "unitPrice" | "createdAt" | "updatedAt", ExtArgs["result"]["product"]>
 export type ProductInclude<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = {
+  pieces?: boolean | Prisma.Product$piecesArgs<ExtArgs>
   transactions?: boolean | Prisma.Product$transactionsArgs<ExtArgs>
   _count?: boolean | Prisma.ProductCountOutputTypeDefaultArgs<ExtArgs>
 }
@@ -647,13 +893,18 @@ export type ProductIncludeUpdateManyAndReturn<ExtArgs extends runtime.Types.Exte
 export type $ProductPayload<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = {
   name: "Product"
   objects: {
+    pieces: Prisma.$StockPiecePayload<ExtArgs>[]
     transactions: Prisma.$StockTransactionPayload<ExtArgs>[]
   }
   scalars: runtime.Types.Extensions.GetPayloadResult<{
     id: string
+    code: number
+    lastSerial: number
     barcode: string
     name: string
     category: string
+    unitType: string
+    unitsPerBox: number
     quantity: number
     lowStockThreshold: number
     unitPrice: runtime.Decimal
@@ -1053,6 +1304,7 @@ readonly fields: ProductFieldRefs;
  */
 export interface Prisma__ProductClient<T, Null = never, ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs, GlobalOmitOptions = {}> extends Prisma.PrismaPromise<T> {
   readonly [Symbol.toStringTag]: "PrismaPromise"
+  pieces<T extends Prisma.Product$piecesArgs<ExtArgs> = {}>(args?: Prisma.Subset<T, Prisma.Product$piecesArgs<ExtArgs>>): Prisma.PrismaPromise<runtime.Types.Result.GetResult<Prisma.$StockPiecePayload<ExtArgs>, T, "findMany", GlobalOmitOptions> | Null>
   transactions<T extends Prisma.Product$transactionsArgs<ExtArgs> = {}>(args?: Prisma.Subset<T, Prisma.Product$transactionsArgs<ExtArgs>>): Prisma.PrismaPromise<runtime.Types.Result.GetResult<Prisma.$StockTransactionPayload<ExtArgs>, T, "findMany", GlobalOmitOptions> | Null>
   /**
    * Attaches callbacks for the resolution and/or rejection of the Promise.
@@ -1084,9 +1336,13 @@ export interface Prisma__ProductClient<T, Null = never, ExtArgs extends runtime.
  */
 export interface ProductFieldRefs {
   readonly id: Prisma.FieldRef<"Product", 'String'>
+  readonly code: Prisma.FieldRef<"Product", 'Int'>
+  readonly lastSerial: Prisma.FieldRef<"Product", 'Int'>
   readonly barcode: Prisma.FieldRef<"Product", 'String'>
   readonly name: Prisma.FieldRef<"Product", 'String'>
   readonly category: Prisma.FieldRef<"Product", 'String'>
+  readonly unitType: Prisma.FieldRef<"Product", 'String'>
+  readonly unitsPerBox: Prisma.FieldRef<"Product", 'Int'>
   readonly quantity: Prisma.FieldRef<"Product", 'Int'>
   readonly lowStockThreshold: Prisma.FieldRef<"Product", 'Int'>
   readonly unitPrice: Prisma.FieldRef<"Product", 'Decimal'>
@@ -1482,6 +1738,30 @@ export type ProductDeleteManyArgs<ExtArgs extends runtime.Types.Extensions.Inter
    * Limit how many Products to delete.
    */
   limit?: number
+}
+
+/**
+ * Product.pieces
+ */
+export type Product$piecesArgs<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = {
+  /**
+   * Select specific fields to fetch from the StockPiece
+   */
+  select?: Prisma.StockPieceSelect<ExtArgs> | null
+  /**
+   * Omit specific fields from the StockPiece
+   */
+  omit?: Prisma.StockPieceOmit<ExtArgs> | null
+  /**
+   * Choose, which related nodes to fetch as well
+   */
+  include?: Prisma.StockPieceInclude<ExtArgs> | null
+  where?: Prisma.StockPieceWhereInput
+  orderBy?: Prisma.StockPieceOrderByWithRelationInput | Prisma.StockPieceOrderByWithRelationInput[]
+  cursor?: Prisma.StockPieceWhereUniqueInput
+  take?: number
+  skip?: number
+  distinct?: Prisma.StockPieceScalarFieldEnum | Prisma.StockPieceScalarFieldEnum[]
 }
 
 /**

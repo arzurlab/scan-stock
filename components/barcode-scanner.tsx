@@ -11,29 +11,29 @@ import {
   Loader2,
   Minus,
   Plus,
+  Printer,
   ScanLine,
   XCircle,
 } from "lucide-react";
 import { toast } from "sonner";
 import { scanAdjustStock } from "@/actions/inventory";
+import { broadcastInventoryUpdate } from "@/hooks/use-inventory-sync";
 import { playErrorFeedback, playSuccessFeedback } from "@/lib/sound";
 import type {
-  CategoryDTO,
   ProductDTO,
   TransactionAction,
-  TransactionDTO,
 } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { PiecePreview, printLabels } from "@/components/piece-labels";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { ProductFormDialog } from "@/components/product-form-dialog";
 
 const SCAN_COOLDOWN_MS = 1800;
 const SCANNER_ELEMENT_ID = "scanstock-qr-reader";
-const QTY_PRESETS = [1, 5, 10, 24] as const;
 
 interface SessionLogItem {
   id: string;
@@ -47,14 +47,10 @@ interface SessionLogItem {
   time: string;
 }
 
-export function BarcodeScanner({
-  categories = [],
-}: {
-  categories?: CategoryDTO[];
-}) {
+export function BarcodeScanner() {
   const [mode, setMode] = useState<TransactionAction>("IN");
-  const [quantity, setQuantity] = useState<number>(1);
   const [manualBarcode, setManualBarcode] = useState("");
+  const [receipt, setReceipt] = useState<{ product: ProductDTO; barcode: string } | null>(null);
   const [isScanning, setIsScanning] = useState(false);
   const [isStarting, setIsStarting] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
@@ -63,25 +59,17 @@ export function BarcodeScanner({
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [cooldownActive, setCooldownActive] = useState(false);
 
-  const [unknownBarcode, setUnknownBarcode] = useState<string | null>(null);
-  const [registerDialogOpen, setRegisterDialogOpen] = useState(false);
   const [sessionLog, setSessionLog] = useState<SessionLogItem[]>([]);
 
   const scannerRef = useRef<import("html5-qrcode").Html5Qrcode | null>(null);
   const modeRef = useRef<TransactionAction>(mode);
-  const quantityRef = useRef<number>(quantity);
   const isProcessingRef = useRef(false);
   const lastScanTimeRef = useRef<number>(0);
   const cooldownTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const resumeAfterDialogRef = useRef(false);
 
   useEffect(() => {
     modeRef.current = mode;
   }, [mode]);
-
-  useEffect(() => {
-    quantityRef.current = quantity;
-  }, [quantity]);
 
   const stopCamera = useCallback(async () => {
     const instance = scannerRef.current;
@@ -113,38 +101,13 @@ export function BarcodeScanner({
     setTorchSupported(false);
   }, []);
 
-  const pauseCameraSafely = useCallback(() => {
-    const instance = scannerRef.current;
-    if (!instance) return;
-    try {
-      if (instance.getState() === 2) {
-        instance.pause(true);
-      }
-    } catch {
-      // Ignore pause errors
-    }
-  }, []);
-
-  const resumeCameraSafely = useCallback(() => {
-    const instance = scannerRef.current;
-    if (!instance) return;
-    try {
-      if (instance.getState() === 3) {
-        instance.resume();
-      }
-    } catch {
-      // Ignore resume errors
-    }
-  }, []);
-
   const processBarcode = useCallback(
     async (rawBarcode: string, source: "camera" | "manual") => {
       const barcode = rawBarcode.trim();
-      if (!barcode) return;
+      if (!barcode || isProcessingRef.current) return;
 
       const now = Date.now();
       if (source === "camera") {
-        if (isProcessingRef.current) return;
         if (now - lastScanTimeRef.current < SCAN_COOLDOWN_MS) return;
         lastScanTimeRef.current = now;
         setCooldownActive(true);
@@ -158,7 +121,6 @@ export function BarcodeScanner({
       setIsProcessing(true);
 
       const currentMode = modeRef.current;
-      const currentQty = Math.max(1, quantityRef.current);
       const timeLabel = new Date().toLocaleTimeString([], {
         hour: "2-digit",
         minute: "2-digit",
@@ -169,31 +131,34 @@ export function BarcodeScanner({
         const result = await scanAdjustStock({
           barcode,
           type: currentMode,
-          quantity: currentQty,
         });
 
         if (result.ok) {
+          const { product, transaction, generated } = result.data;
+          if (generated) {
+            // A SKU can be reused. Stop decoding until the next deliberate scan.
+            setReceipt({ product, barcode: transaction.barcode });
+            if (scannerRef.current) await stopCamera();
+          }
           playSuccessFeedback();
-          const {
-            product,
-            transaction,
-          }: { product: ProductDTO; transaction: TransactionDTO } = result.data;
+          broadcastInventoryUpdate();
           const sign = currentMode === "IN" ? "+" : "-";
+          const actualDelta = Math.abs(transaction.quantityChanged);
 
-          toast.success(
-            `${product.name}: ${sign}${currentQty} (Stock: ${product.quantity})`,
+          if (!generated) toast.success(
+            `${product.name}: ${sign}${actualDelta} (Stock: ${product.quantity})`,
             {
-              description: `Barcode: ${product.barcode}`,
+              description: `Piece: ${transaction.barcode}${transaction.note ? ` · ${transaction.note}` : ""}`,
             }
           );
 
           setSessionLog((prev) => [
             {
               id: transaction.id,
-              barcode: product.barcode,
+              barcode: transaction.barcode,
               productName: product.name,
               type: currentMode,
-              quantity: currentQty,
+              quantity: actualDelta,
               resultingStock: product.quantity,
               status: "success",
               message: `New stock: ${product.quantity}`,
@@ -205,37 +170,6 @@ export function BarcodeScanner({
         }
 
         playErrorFeedback();
-
-        if (result.code === "NOT_FOUND") {
-          toast.error(`Unknown barcode: ${barcode}`, {
-            description: "Opening quick registration form.",
-          });
-
-          if (source === "camera" && scannerRef.current) {
-            pauseCameraSafely();
-            resumeAfterDialogRef.current = true;
-          } else {
-            resumeAfterDialogRef.current = false;
-          }
-
-          setUnknownBarcode(barcode);
-          setRegisterDialogOpen(true);
-
-          setSessionLog((prev) => [
-            {
-              id: `nf-${now}`,
-              barcode,
-              type: currentMode,
-              quantity: currentQty,
-              status: "error",
-              message: "Unknown barcode — register product",
-              time: timeLabel,
-            },
-            ...prev.slice(0, 14),
-          ]);
-          return;
-        }
-
         toast.error(result.error);
         setSessionLog((prev) => [
           {
@@ -243,7 +177,7 @@ export function BarcodeScanner({
             barcode,
             productName: result.product?.name,
             type: currentMode,
-            quantity: currentQty,
+            quantity: 1,
             resultingStock: result.product?.quantity,
             status: "error",
             message: result.error,
@@ -252,14 +186,15 @@ export function BarcodeScanner({
           ...prev.slice(0, 14),
         ]);
       } catch {
+        if (scannerRef.current) await stopCamera();
         playErrorFeedback();
-        toast.error("Network error while updating stock.");
+        toast.error("Scan could not be confirmed. Check History before retrying.");
       } finally {
         isProcessingRef.current = false;
         setIsProcessing(false);
       }
     },
-    [pauseCameraSafely]
+    [stopCamera]
   );
 
   const startCamera = useCallback(async () => {
@@ -278,9 +213,10 @@ export function BarcodeScanner({
 
       const html5QrCode = new Html5Qrcode(SCANNER_ELEMENT_ID, {
         formatsToSupport: [
-          Html5QrcodeSupportedFormats.EAN_13,
-          Html5QrcodeSupportedFormats.UPC_A,
           Html5QrcodeSupportedFormats.CODE_128,
+          Html5QrcodeSupportedFormats.EAN_13,
+          Html5QrcodeSupportedFormats.EAN_8,
+          Html5QrcodeSupportedFormats.UPC_A,
           Html5QrcodeSupportedFormats.QR_CODE,
         ],
         verbose: false,
@@ -365,37 +301,6 @@ export function BarcodeScanner({
     };
   }, [stopCamera]);
 
-  function handleDialogOpenChange(open: boolean) {
-    setRegisterDialogOpen(open);
-    if (!open && resumeAfterDialogRef.current) {
-      resumeAfterDialogRef.current = false;
-      lastScanTimeRef.current = Date.now();
-      resumeCameraSafely();
-    }
-  }
-
-  function handleProductRegistered(product: ProductDTO) {
-    const timeLabel = new Date().toLocaleTimeString([], {
-      hour: "2-digit",
-      minute: "2-digit",
-      second: "2-digit",
-    });
-    setSessionLog((prev) => [
-      {
-        id: `new-${product.id}-${Date.now()}`,
-        barcode: product.barcode,
-        productName: product.name,
-        type: "IN",
-        quantity: product.quantity,
-        resultingStock: product.quantity,
-        status: "success",
-        message: `Registered new product (Stock: ${product.quantity})`,
-        time: timeLabel,
-      },
-      ...prev.slice(0, 14),
-    ]);
-  }
-
   async function handleManualSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!manualBarcode.trim()) return;
@@ -411,16 +316,16 @@ export function BarcodeScanner({
     : "bg-rose-400 shadow-[0_0_16px_rgba(251,113,133,0.9)]";
 
   return (
-    <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1.2fr)_minmax(360px,1fr)] lg:items-start lg:gap-6">
+    <div className="grid grid-cols-1 gap-3 sm:gap-4 lg:grid-cols-[minmax(0,1.2fr)_minmax(360px,1fr)] lg:items-start lg:gap-6">
       {/* Left column on desktop: Camera Viewfinder */}
-      <div className="space-y-4 lg:order-1">
+      <div className="space-y-3 sm:space-y-4 lg:order-1">
         {/* Camera Viewfinder */}
-        <Card className="overflow-hidden rounded-3xl border-border/80 bg-slate-950 shadow-xl shadow-slate-950/15">
+        <Card className="overflow-hidden rounded-2xl border-border/80 bg-slate-950 shadow-xl shadow-slate-950/15 sm:rounded-3xl">
           <CardContent className="p-0">
-            <div className="relative min-h-[280px] w-full overflow-hidden bg-slate-950 sm:min-h-[340px] lg:min-h-[420px]">
+            <div className="relative min-h-[220px] max-h-[38vh] w-full overflow-hidden bg-slate-950 sm:max-h-none sm:min-h-[320px] lg:min-h-[420px]">
             <div
               id={SCANNER_ELEMENT_ID}
-              className="w-full overflow-hidden [&_video]:w-full [&_video]:object-cover"
+              className="w-full overflow-hidden [&_video]:max-h-[38vh] [&_video]:w-full [&_video]:object-cover sm:[&_video]:max-h-none"
             />
 
             {!isScanning && (
@@ -462,7 +367,7 @@ export function BarcodeScanner({
                     Rear Camera Ready
                   </p>
                   <p className="text-xs text-slate-400">
-                    EAN-13 · UPC-A · Code-128 · QR Code
+                    {isStockIn ? "Product SKU or individual piece label" : "18-digit piece label"}
                   </p>
                 </div>
                 {cameraError && (
@@ -533,7 +438,7 @@ export function BarcodeScanner({
                       ? "Updating stock..."
                       : cooldownActive
                         ? "Cooldown (1.8s)..."
-                        : `Scanning • ${isStockIn ? "+" : "-"}${quantity} mode`}
+                        : `Scanning • ${isStockIn ? "+" : "-"}1 mode`}
                   </Badge>
                 </div>
               </>
@@ -541,7 +446,7 @@ export function BarcodeScanner({
           </div>
 
           {/* Camera Action Bar */}
-          <div className="grid grid-cols-1 gap-2 bg-slate-900/95 p-3 sm:grid-cols-[1fr_auto]">
+          <div className="grid grid-cols-[1fr_auto] gap-2 bg-slate-900/95 p-2.5 sm:p-3">
             {isScanning ? (
               <Button
                 type="button"
@@ -597,13 +502,13 @@ export function BarcodeScanner({
             >
               {torchOn ? (
                 <>
-                  <FlashlightOff className="mr-2 h-5 w-5" />
-                  Torch Off
+                  <FlashlightOff className="h-5 w-5 sm:mr-2" />
+                  <span className="hidden sm:inline">Torch Off</span>
                 </>
               ) : (
                 <>
-                  <Flashlight className="mr-2 h-5 w-5" />
-                  Torch
+                  <Flashlight className="h-5 w-5 sm:mr-2" />
+                  <span className="hidden sm:inline">Torch</span>
                 </>
               )}
             </Button>
@@ -614,7 +519,7 @@ export function BarcodeScanner({
 
       {/* Right column on desktop: Mode Switcher, Manual Input, Session Activity */}
       <div className="space-y-4 lg:order-2">
-        {/* Mode Switcher + Quantity Multiplier */}
+        {/* Scan direction */}
         <Card
           className={cn(
             "overflow-hidden rounded-3xl border-2 transition-colors shadow-sm",
@@ -647,82 +552,13 @@ export function BarcodeScanner({
               </TabsList>
             </Tabs>
 
-            {/* Quantity Stepper + Presets */}
-            <div className="space-y-2.5 rounded-2xl bg-muted/60 p-3">
-              <div className="flex items-center justify-between gap-3">
-                <div>
-                  <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                    Qty per scan
-                  </p>
-                  <p
-                    className={cn(
-                      "text-xs font-bold",
-                      isStockIn
-                        ? "text-emerald-600 dark:text-emerald-400"
-                        : "text-rose-600 dark:text-rose-400"
-                    )}
-                  >
-                    {isStockIn
-                      ? `Adding +${quantity} unit${quantity === 1 ? "" : "s"}`
-                      : `Removing -${quantity} unit${quantity === 1 ? "" : "s"}`}
-                  </p>
-                </div>
-                <div className="flex items-center gap-2">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="icon"
-                    aria-label="Decrease quantity"
-                    onClick={() => setQuantity((q) => Math.max(1, q - 1))}
-                    className="h-11 w-11 rounded-xl bg-card active:scale-95"
-                  >
-                    <Minus className="h-5 w-5" />
-                  </Button>
-                  <Input
-                    type="number"
-                    inputMode="numeric"
-                    min={1}
-                    max={100000}
-                    value={quantity}
-                    onChange={(e) => {
-                      const val = parseInt(e.target.value, 10);
-                      setQuantity(Number.isNaN(val) || val < 1 ? 1 : val);
-                    }}
-                    aria-label="Quantity multiplier"
-                    className="h-11 w-16 rounded-xl bg-card text-center text-lg font-bold tabular-nums"
-                  />
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="icon"
-                    aria-label="Increase quantity"
-                    onClick={() => setQuantity((q) => Math.min(100000, q + 1))}
-                    className="h-11 w-11 rounded-xl bg-card active:scale-95"
-                  >
-                    <Plus className="h-5 w-5" />
-                  </Button>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-4 gap-1.5">
-                {QTY_PRESETS.map((preset) => (
-                  <button
-                    key={preset}
-                    type="button"
-                    onClick={() => setQuantity(preset)}
-                    className={cn(
-                      "h-8 rounded-lg text-xs font-semibold transition-all active:scale-95",
-                      quantity === preset
-                        ? isStockIn
-                          ? "bg-emerald-600 text-white shadow-xs"
-                          : "bg-rose-600 text-white shadow-xs"
-                        : "bg-card text-muted-foreground hover:text-foreground border border-border/70"
-                    )}
-                  >
-                    ×{preset}
-                  </button>
-                ))}
-              </div>
+            <div className="space-y-1 rounded-xl bg-muted/60 p-4 text-sm">
+              <p className="font-semibold">One scan moves one piece</p>
+              <p className="text-muted-foreground">
+                {isStockIn
+                  ? "Scan a product SKU to receive a new piece and print its barcode. For a piece that already has a label, scan that label."
+                  : "Scan the unique 18-digit label on the piece you are issuing."}
+              </p>
             </div>
           </CardContent>
         </Card>
@@ -743,8 +579,8 @@ export function BarcodeScanner({
                 id="manual-barcode-input"
                 value={manualBarcode}
                 onChange={(e) => setManualBarcode(e.target.value)}
-                placeholder="Type or paste barcode number..."
-                className="h-11 rounded-xl font-mono text-sm"
+                placeholder={isStockIn ? "SKU or piece barcode" : "0001-000001-00000001"}
+                className="h-11 rounded-xl font-mono text-base sm:text-sm"
                 autoComplete="off"
               />
               <Button
@@ -760,9 +596,9 @@ export function BarcodeScanner({
                 {isProcessing ? (
                   <Loader2 className="h-4 w-4 animate-spin" />
                 ) : isStockIn ? (
-                  `+${quantity}`
+                  `+1`
                 ) : (
-                  `-${quantity}`
+                  `-1`
                 )}
               </Button>
             </div>
@@ -825,18 +661,29 @@ export function BarcodeScanner({
         </Card>
       )}
       </div>
-
-      {/* Unknown Barcode Quick Registration Dialog */}
-      <ProductFormDialog
-        open={registerDialogOpen}
-        onOpenChange={handleDialogOpenChange}
-        categories={categories}
-        prefillBarcode={unknownBarcode ?? ""}
-        defaultQuantity={mode === "IN" ? quantity : 0}
-        title="Register Unknown Barcode"
-        description={`Barcode "${unknownBarcode ?? ""}" is not in your inventory yet. Add it now to start tracking stock.`}
-        onSuccess={handleProductRegistered}
-      />
+      <Dialog open={receipt !== null} onOpenChange={open => { if (!open) setReceipt(null); }}>
+        {receipt && (
+          <DialogContent className="max-h-[90dvh] overflow-y-auto">
+            <DialogHeader>
+              <DialogTitle>New piece received</DialogTitle>
+              <DialogDescription>
+                {receipt.product.name} · {receipt.product.quantity} now in stock
+              </DialogDescription>
+            </DialogHeader>
+            <PiecePreview piece={{ barcode: receipt.barcode, inStock: true }} />
+            <p className="text-sm text-muted-foreground">
+              Attach this label to the new piece. Stock has already increased by one.
+            </p>
+            <div className="flex justify-end gap-2">
+              <Button variant="outline" onClick={() => setReceipt(null)}>Done</Button>
+              <Button onClick={() => printLabels(receipt.product, [{ barcode: receipt.barcode, inStock: true }])
+                .catch(() => toast.error("Could not print. Reprint from Products → View pieces."))}>
+                <Printer /> Print label
+              </Button>
+            </div>
+          </DialogContent>
+        )}
+      </Dialog>
     </div>
   );
 }

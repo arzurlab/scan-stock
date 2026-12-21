@@ -399,6 +399,7 @@ type FieldRefInputType<Model, FieldType> = Model extends never ? never : FieldRe
 export const ModelName = {
   Category: 'Category',
   Product: 'Product',
+  StockPiece: 'StockPiece',
   StockTransaction: 'StockTransaction',
   User: 'User',
   Session: 'Session',
@@ -419,7 +420,7 @@ export type TypeMap<ExtArgs extends runtime.Types.Extensions.InternalArgs = runt
     omit: GlobalOmitOptions
   }
   meta: {
-    modelProps: "category" | "product" | "stockTransaction" | "user" | "session" | "account" | "verification"
+    modelProps: "category" | "product" | "stockPiece" | "stockTransaction" | "user" | "session" | "account" | "verification"
     txIsolationLevel: TransactionIsolationLevel
   }
   model: {
@@ -568,6 +569,80 @@ export type TypeMap<ExtArgs extends runtime.Types.Extensions.InternalArgs = runt
         count: {
           args: Prisma.ProductCountArgs<ExtArgs>
           result: runtime.Types.Utils.Optional<Prisma.ProductCountAggregateOutputType> | number
+        }
+      }
+    }
+    StockPiece: {
+      payload: Prisma.$StockPiecePayload<ExtArgs>
+      fields: Prisma.StockPieceFieldRefs
+      operations: {
+        findUnique: {
+          args: Prisma.StockPieceFindUniqueArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$StockPiecePayload> | null
+        }
+        findUniqueOrThrow: {
+          args: Prisma.StockPieceFindUniqueOrThrowArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$StockPiecePayload>
+        }
+        findFirst: {
+          args: Prisma.StockPieceFindFirstArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$StockPiecePayload> | null
+        }
+        findFirstOrThrow: {
+          args: Prisma.StockPieceFindFirstOrThrowArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$StockPiecePayload>
+        }
+        findMany: {
+          args: Prisma.StockPieceFindManyArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$StockPiecePayload>[]
+        }
+        create: {
+          args: Prisma.StockPieceCreateArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$StockPiecePayload>
+        }
+        createMany: {
+          args: Prisma.StockPieceCreateManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        createManyAndReturn: {
+          args: Prisma.StockPieceCreateManyAndReturnArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$StockPiecePayload>[]
+        }
+        delete: {
+          args: Prisma.StockPieceDeleteArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$StockPiecePayload>
+        }
+        update: {
+          args: Prisma.StockPieceUpdateArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$StockPiecePayload>
+        }
+        deleteMany: {
+          args: Prisma.StockPieceDeleteManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        updateMany: {
+          args: Prisma.StockPieceUpdateManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        updateManyAndReturn: {
+          args: Prisma.StockPieceUpdateManyAndReturnArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$StockPiecePayload>[]
+        }
+        upsert: {
+          args: Prisma.StockPieceUpsertArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$StockPiecePayload>
+        }
+        aggregate: {
+          args: Prisma.StockPieceAggregateArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.AggregateStockPiece>
+        }
+        groupBy: {
+          args: Prisma.StockPieceGroupByArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.StockPieceGroupByOutputType>[]
+        }
+        count: {
+          args: Prisma.StockPieceCountArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.StockPieceCountAggregateOutputType> | number
         }
       }
     }
@@ -982,6 +1057,7 @@ export type TransactionIsolationLevel = (typeof TransactionIsolationLevel)[keyof
 
 export const CategoryScalarFieldEnum = {
   id: 'id',
+  code: 'code',
   name: 'name',
   color: 'color',
   createdAt: 'createdAt',
@@ -993,9 +1069,13 @@ export type CategoryScalarFieldEnum = (typeof CategoryScalarFieldEnum)[keyof typ
 
 export const ProductScalarFieldEnum = {
   id: 'id',
+  code: 'code',
+  lastSerial: 'lastSerial',
   barcode: 'barcode',
   name: 'name',
   category: 'category',
+  unitType: 'unitType',
+  unitsPerBox: 'unitsPerBox',
   quantity: 'quantity',
   lowStockThreshold: 'lowStockThreshold',
   unitPrice: 'unitPrice',
@@ -1006,8 +1086,18 @@ export const ProductScalarFieldEnum = {
 export type ProductScalarFieldEnum = (typeof ProductScalarFieldEnum)[keyof typeof ProductScalarFieldEnum]
 
 
+export const StockPieceScalarFieldEnum = {
+  barcode: 'barcode',
+  productId: 'productId',
+  inStock: 'inStock'
+} as const
+
+export type StockPieceScalarFieldEnum = (typeof StockPieceScalarFieldEnum)[keyof typeof StockPieceScalarFieldEnum]
+
+
 export const StockTransactionScalarFieldEnum = {
   id: 'id',
+  pieceBarcode: 'pieceBarcode',
   productId: 'productId',
   type: 'type',
   quantityChanged: 'quantityChanged',
@@ -1123,20 +1213,6 @@ export type ListStringFieldRefInput<$PrismaModel> = FieldRefInputType<$PrismaMod
 
 
 /**
- * Reference to a field of type 'DateTime'
- */
-export type DateTimeFieldRefInput<$PrismaModel> = FieldRefInputType<$PrismaModel, 'DateTime'>
-    
-
-
-/**
- * Reference to a field of type 'DateTime[]'
- */
-export type ListDateTimeFieldRefInput<$PrismaModel> = FieldRefInputType<$PrismaModel, 'DateTime[]'>
-    
-
-
-/**
  * Reference to a field of type 'Int'
  */
 export type IntFieldRefInput<$PrismaModel> = FieldRefInputType<$PrismaModel, 'Int'>
@@ -1147,6 +1223,20 @@ export type IntFieldRefInput<$PrismaModel> = FieldRefInputType<$PrismaModel, 'In
  * Reference to a field of type 'Int[]'
  */
 export type ListIntFieldRefInput<$PrismaModel> = FieldRefInputType<$PrismaModel, 'Int[]'>
+    
+
+
+/**
+ * Reference to a field of type 'DateTime'
+ */
+export type DateTimeFieldRefInput<$PrismaModel> = FieldRefInputType<$PrismaModel, 'DateTime'>
+    
+
+
+/**
+ * Reference to a field of type 'DateTime[]'
+ */
+export type ListDateTimeFieldRefInput<$PrismaModel> = FieldRefInputType<$PrismaModel, 'DateTime[]'>
     
 
 
@@ -1165,6 +1255,13 @@ export type ListDecimalFieldRefInput<$PrismaModel> = FieldRefInputType<$PrismaMo
 
 
 /**
+ * Reference to a field of type 'Boolean'
+ */
+export type BooleanFieldRefInput<$PrismaModel> = FieldRefInputType<$PrismaModel, 'Boolean'>
+    
+
+
+/**
  * Reference to a field of type 'TransactionType'
  */
 export type EnumTransactionTypeFieldRefInput<$PrismaModel> = FieldRefInputType<$PrismaModel, 'TransactionType'>
@@ -1175,13 +1272,6 @@ export type EnumTransactionTypeFieldRefInput<$PrismaModel> = FieldRefInputType<$
  * Reference to a field of type 'TransactionType[]'
  */
 export type ListEnumTransactionTypeFieldRefInput<$PrismaModel> = FieldRefInputType<$PrismaModel, 'TransactionType[]'>
-    
-
-
-/**
- * Reference to a field of type 'Boolean'
- */
-export type BooleanFieldRefInput<$PrismaModel> = FieldRefInputType<$PrismaModel, 'Boolean'>
     
 
 
@@ -1365,6 +1455,7 @@ export type PrismaClientOptions = PrismaClientOptionsWithAccelerateUrl | PrismaC
 export type GlobalOmitConfig = {
   category?: Prisma.CategoryOmit
   product?: Prisma.ProductOmit
+  stockPiece?: Prisma.StockPieceOmit
   stockTransaction?: Prisma.StockTransactionOmit
   user?: Prisma.UserOmit
   session?: Prisma.SessionOmit

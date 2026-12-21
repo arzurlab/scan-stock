@@ -1,8 +1,11 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useState, useTransition } from "react";
+import { useRouter } from "next/navigation";
 import {
   Barcode,
+  LayoutGrid,
+  List,
   PackageOpen,
   Pencil,
   Plus,
@@ -12,8 +15,11 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { deleteProduct } from "@/actions/inventory";
+import { useInventorySync } from "@/hooks/use-inventory-sync";
 import {
   formatCurrency,
+  formatStockBreakdown,
+  formatUnitLabel,
   getCategoryColorClasses,
   getStockStatus,
   type CategoryDTO,
@@ -34,6 +40,9 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { ProductList } from "@/components/product-list";
+import { PieceLabels } from "@/components/piece-labels";
+import { piecePrefix } from "@/lib/piece-codes";
 import { ProductFormDialog } from "@/components/product-form-dialog";
 import { CategoryManagerDialog } from "@/components/category-manager-dialog";
 
@@ -48,11 +57,26 @@ export function ProductsManager({
   initialCategories,
   canEdit = true,
 }: ProductsManagerProps) {
+  const router = useRouter();
+  const [, startTransition] = useTransition();
+  const [prevInitialProducts, setPrevInitialProducts] = useState(initialProducts);
   const [products, setProducts] = useState<ProductDTO[]>(initialProducts);
-  const [managedCategories, setManagedCategories] =
-    useState<CategoryDTO[]>(initialCategories);
+  const managedCategories = initialCategories;
+
+  if (prevInitialProducts !== initialProducts) {
+    setPrevInitialProducts(initialProducts);
+    setProducts(initialProducts);
+  }
+
+  useInventorySync(() => {
+    startTransition(() => {
+      router.refresh();
+    });
+  });
   const [search, setSearch] = useState("");
-  const [category, setCategory] = useState("ALL");
+  const [categoryId, setCategoryId] = useState<string | null>(null);
+  const category = managedCategories.find(c => c.id === categoryId)?.name ?? null;
+  const [viewMode, setViewMode] = useState<"grid" | "list">("grid");
 
   const [formOpen, setFormOpen] = useState(false);
   const [categoryManagerOpen, setCategoryManagerOpen] = useState(false);
@@ -68,25 +92,25 @@ export function ProductsManager({
     return map;
   }, [managedCategories]);
 
-  const categories = useMemo(() => {
-    const set = new Set<string>();
-    for (const c of managedCategories) set.add(c.name);
-    for (const p of products) set.add(p.category);
-    return Array.from(set).sort();
-  }, [managedCategories, products]);
-
   const filteredProducts = useMemo(() => {
     const q = search.trim().toLowerCase();
+    const digits = q.replace(/[ -]/g, "");
+    const prefix = /^\d{18}$/.test(digits) ? digits.slice(0, 10) : "";
+    const serial = Number(digits.slice(10));
     return products.filter((p) => {
-      if (category !== "ALL" && p.category !== category) return false;
+      if (category !== null && p.category !== category) return false;
       if (!q) return true;
+      if (prefix && serial > 0 && serial <= p.lastSerial) {
+        const code = managedCategories.find(c => c.name === p.category)?.code;
+        if (code && piecePrefix(code, p.code) === prefix) return true;
+      }
       return (
         p.name.toLowerCase().includes(q) ||
         p.barcode.toLowerCase().includes(q) ||
         p.category.toLowerCase().includes(q)
       );
     });
-  }, [products, search, category]);
+  }, [products, search, category, managedCategories]);
 
   function openCreateDialog() {
     setEditingProduct(null);
@@ -107,19 +131,6 @@ export function ProductsManager({
       const next = [...prev];
       next[idx] = saved;
       return next;
-    });
-    setManagedCategories((prev) => {
-      if (prev.some((c) => c.name === saved.category)) return prev;
-      return [
-        ...prev,
-        {
-          id: saved.category,
-          name: saved.category,
-          color: "slate",
-          productCount: 1,
-          totalUnits: saved.quantity,
-        },
-      ].sort((a, b) => a.name.localeCompare(b.name));
     });
   }
 
@@ -155,11 +166,44 @@ export function ProductsManager({
             className="h-11 rounded-xl bg-card pl-10"
           />
         </div>
+        <div className="inline-flex h-11 shrink-0 items-center rounded-xl border border-border/80 bg-card p-1">
+          <button
+            type="button"
+            onClick={() => setViewMode("grid")}
+            aria-label="Grid view"
+            title="Grid view"
+            className={cn(
+              "inline-flex h-9 items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold transition-colors",
+              viewMode === "grid"
+                ? "bg-primary text-primary-foreground shadow-xs"
+                : "text-muted-foreground hover:text-foreground"
+            )}
+          >
+            <LayoutGrid className="h-4 w-4" />
+            <span className="hidden md:inline">Grid</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setViewMode("list")}
+            aria-label="List view"
+            title="List view"
+            className={cn(
+              "inline-flex h-9 items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold transition-colors",
+              viewMode === "list"
+                ? "bg-primary text-primary-foreground shadow-xs"
+                : "text-muted-foreground hover:text-foreground"
+            )}
+          >
+            <List className="h-4 w-4" />
+            <span className="hidden md:inline">List</span>
+          </button>
+        </div>
         {canEdit && (
           <>
             <Button
               type="button"
               variant="outline"
+              aria-label="Manage categories"
               onClick={() => setCategoryManagerOpen(true)}
               className="h-11 shrink-0 rounded-xl bg-card px-3.5 font-semibold"
             >
@@ -178,27 +222,27 @@ export function ProductsManager({
       </div>
 
       {/* Category Filter Pills */}
-      {categories.length > 0 && (
+      {managedCategories.length > 0 && (
         <div className="flex gap-1.5 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           <button
             type="button"
-            onClick={() => setCategory("ALL")}
+            onClick={() => setCategoryId(null)}
             className={cn(
               "shrink-0 rounded-full px-3.5 py-1.5 text-xs font-semibold transition-all",
-              category === "ALL"
+              category === null
                 ? "bg-primary text-primary-foreground shadow-xs"
                 : "border border-border/80 bg-card text-muted-foreground hover:text-foreground"
             )}
           >
             All ({products.length})
           </button>
-          {categories.map((cat) => {
+          {managedCategories.map(({ id, name: cat }) => {
             const dotClass = getCategoryColorClasses(colorByCategory.get(cat)).dot;
             return (
               <button
-                key={cat}
+                key={id}
                 type="button"
-                onClick={() => setCategory(cat)}
+                onClick={() => setCategoryId(id)}
                 className={cn(
                   "inline-flex shrink-0 items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition-all",
                   category === cat
@@ -228,7 +272,7 @@ export function ProductsManager({
             <p className="text-sm font-semibold">No products found</p>
             <p className="max-w-xs text-xs text-muted-foreground">
               {products.length === 0
-                ? "Add your first product or scan a new barcode on the Scan tab."
+                ? "Add your first product to generate piece labels."
                 : "Try adjusting your search or category filter."}
             </p>
             {products.length === 0 && (
@@ -242,6 +286,14 @@ export function ProductsManager({
             )}
           </CardContent>
         </Card>
+      ) : viewMode === "list" ? (
+        <ProductList
+          products={filteredProducts}
+          colorByCategory={colorByCategory}
+          canEdit={canEdit}
+          onEdit={openEditDialog}
+          onDelete={setDeletingProduct}
+        />
       ) : (
         <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2 xl:grid-cols-3">
           {filteredProducts.map((product) => {
@@ -255,9 +307,9 @@ export function ProductsManager({
             return (
               <Card
                 key={product.id}
-                className="rounded-2xl border-border/80 transition-all hover:border-border hover:shadow-md"
+                className="gap-0 rounded-2xl border-border/80 py-0 transition-all hover:border-border hover:shadow-md"
               >
-                <CardContent className="p-4">
+                <CardContent className="flex-1 p-4">
                   <div className="flex items-start justify-between gap-4">
                     <div className="min-w-0 flex-1 space-y-2">
                       <div className="space-y-1">
@@ -286,7 +338,7 @@ export function ProductsManager({
                         <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                           <span className="inline-flex items-center gap-1 rounded-md bg-muted px-2 py-0.5 font-mono text-[11px] text-foreground/80">
                             <Barcode className="h-3 w-3" />
-                            {product.barcode}
+                            SKU {product.barcode}
                           </span>
                           <span
                             className={cn(
@@ -310,6 +362,14 @@ export function ProductsManager({
                           <span className="font-semibold text-foreground/85 tabular-nums">
                             {formatCurrency(product.unitPrice)}
                           </span>
+                          {product.unitsPerBox > 1 && (
+                            <>
+                              <span>·</span>
+                              <span className="rounded-md bg-muted px-1.5 py-0.5 font-mono text-[11px] font-medium text-foreground/80">
+                                {product.unitsPerBox}/{product.unitType} per box
+                              </span>
+                            </>
+                          )}
                         </div>
                       </div>
 
@@ -331,7 +391,9 @@ export function ProductsManager({
                           />
                         </div>
                         <p className="text-[11px] text-muted-foreground">
-                          Alert threshold: ≤ {product.lowStockThreshold} units
+                          {product.unitsPerBox > 1
+                            ? `${formatStockBreakdown(product.quantity, product.unitType, product.unitsPerBox)} · Alert ≤ ${product.lowStockThreshold}`
+                            : `Alert threshold: ≤ ${product.lowStockThreshold} ${formatUnitLabel(product.unitType, product.lowStockThreshold)}`}
                         </p>
                       </div>
                     </div>
@@ -342,10 +404,15 @@ export function ProductsManager({
                           {product.quantity}
                         </p>
                         <p className="mt-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-                          in stock
+                          {formatUnitLabel(product.unitType, product.quantity)}
                         </p>
                       </div>
-                      {canEdit && (
+                    </div>
+                  </div>
+                </CardContent>
+                <div className="flex items-center justify-between gap-2 border-t bg-muted/25 px-4 py-2">
+                  <PieceLabels product={product} canEdit={canEdit} />
+                  {canEdit && (
                         <div className="flex gap-1.5">
                           <Button
                             variant="outline"
@@ -366,10 +433,8 @@ export function ProductsManager({
                             <Trash2 className="h-3.5 w-3.5" />
                           </Button>
                         </div>
-                      )}
-                    </div>
-                  </div>
-                </CardContent>
+                  )}
+                </div>
               </Card>
             );
           })}
@@ -388,7 +453,6 @@ export function ProductsManager({
         open={categoryManagerOpen}
         onOpenChange={setCategoryManagerOpen}
         categories={managedCategories}
-        onCategoriesChange={setManagedCategories}
       />
 
       <AlertDialog

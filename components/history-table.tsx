@@ -1,8 +1,11 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { ArrowDownLeft, ArrowUpRight, History, Search } from "lucide-react";
-import { formatDateTime, type TransactionDTO } from "@/lib/types";
+import Link from "next/link";
+import { ArrowDownLeft, ArrowUpRight, CalendarDays, Download, History, Loader2, Search } from "lucide-react";
+import { toast } from "sonner";
+import { groupHistory, historyTime, type HistoryEntry } from "@/lib/history";
+import { getCategoryColorClasses } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -19,7 +22,9 @@ import {
 import { ExportExcelButton } from "@/components/export-excel-button";
 
 interface HistoryTableProps {
-  initialTransactions: TransactionDTO[];
+  initialTransactions: HistoryEntry[];
+  categoryColors: Record<string, string>;
+  nextPage: number | null;
 }
 
 const ACTION_FILTERS = [
@@ -28,18 +33,18 @@ const ACTION_FILTERS = [
   { value: "OUT", label: "Stock Out" },
 ] as const;
 
-export function HistoryTable({ initialTransactions }: HistoryTableProps) {
+export function HistoryTable({ initialTransactions, categoryColors, nextPage }: HistoryTableProps) {
   const [search, setSearch] = useState("");
   const [actionFilter, setActionFilter] = useState<"ALL" | "IN" | "OUT">("ALL");
   const [fromDate, setFromDate] = useState("");
   const [toDate, setToDate] = useState("");
 
-  const filtered = useMemo(() => {
+  const months = useMemo(() => {
     const q = search.trim().toLowerCase();
-    const fromMs = fromDate ? new Date(`${fromDate}T00:00:00`).getTime() : null;
-    const toMs = toDate ? new Date(`${toDate}T23:59:59.999`).getTime() : null;
+    const fromMs = fromDate ? Date.parse(`${fromDate}T00:00:00+07:00`) : null;
+    const toMs = toDate ? Date.parse(`${toDate}T23:59:59.999+07:00`) : null;
 
-    return initialTransactions.filter((tx) => {
+    const filtered = initialTransactions.filter((tx) => {
       if (actionFilter !== "ALL" && tx.type !== actionFilter) return false;
       const createdMs = new Date(tx.createdAt).getTime();
       if (fromMs !== null && createdMs < fromMs) return false;
@@ -47,10 +52,13 @@ export function HistoryTable({ initialTransactions }: HistoryTableProps) {
       if (!q) return true;
       return (
         tx.productName.toLowerCase().includes(q) ||
+        tx.category.toLowerCase().includes(q) ||
         tx.barcode.toLowerCase().includes(q) ||
+        (/^\d{4}-\d{6}-\d{8}$/.test(q) && tx.barcode === q.replaceAll("-", "")) ||
         (tx.note?.toLowerCase().includes(q) ?? false)
       );
     });
+    return groupHistory(filtered);
   }, [initialTransactions, search, actionFilter, fromDate, toDate]);
 
   function clearFilters() {
@@ -66,14 +74,14 @@ export function HistoryTable({ initialTransactions }: HistoryTableProps) {
 
   return (
     <div className="space-y-4">
-      <Card className="rounded-2xl border-border/80">
+      <Card className="rounded-2xl border-border/80 py-0">
         <CardContent className="flex flex-col gap-3 p-3.5 sm:p-4 lg:flex-row lg:items-center">
           <div className="relative flex-1">
             <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
             <Input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search product or barcode..."
+              placeholder="Search product, barcode or category..."
               className="h-11 rounded-xl pl-10"
             />
           </div>
@@ -116,17 +124,16 @@ export function HistoryTable({ initialTransactions }: HistoryTableProps) {
               className="h-10 rounded-xl lg:w-38"
             />
             <div className="col-span-2 flex gap-2 sm:col-span-1">
-              {hasFilters && (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  onClick={clearFilters}
-                  className="h-10 rounded-xl"
-                >
-                  Clear
-                </Button>
-              )}
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                disabled={!hasFilters}
+                onClick={clearFilters}
+                className="h-10 w-16 shrink-0 rounded-xl disabled:opacity-35"
+              >
+                Clear
+              </Button>
               <ExportExcelButton
                 defaultFrom={fromDate}
                 defaultTo={toDate}
@@ -138,7 +145,16 @@ export function HistoryTable({ initialTransactions }: HistoryTableProps) {
         </CardContent>
       </Card>
 
-      {filtered.length === 0 ? (
+      {nextPage && (
+        <div className="flex items-center justify-between gap-3 text-xs text-muted-foreground">
+          <span>Filters apply to the latest {initialTransactions.length.toLocaleString("en-US")} transactions loaded.</span>
+          <Link href={`/history?page=${nextPage}`} scroll={false} prefetch={false}
+            className="shrink-0 font-medium text-foreground underline underline-offset-4">
+            Load older transactions
+          </Link>
+        </div>
+      )}
+      {months.length === 0 ? (
         <Card className="rounded-2xl border-dashed">
           <CardContent className="flex flex-col items-center justify-center gap-2 py-14 text-center">
             <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-muted text-muted-foreground">
@@ -151,134 +167,204 @@ export function HistoryTable({ initialTransactions }: HistoryTableProps) {
           </CardContent>
         </Card>
       ) : (
-        <>
-          {/* Mobile-friendly card list */}
-          <Card className="overflow-hidden rounded-2xl border-border/80 md:hidden">
-            <div className="divide-y divide-border/70">
-              {filtered.map((tx) => (
-                <div
-                  key={tx.id}
-                  className="flex items-center justify-between gap-3 px-4 py-3.5"
-                >
-                  <div className="flex min-w-0 items-center gap-3">
-                    <span
-                      className={cn(
-                        "flex h-9 w-9 shrink-0 items-center justify-center rounded-xl",
-                        tx.type === "IN"
-                          ? "bg-emerald-500/12 text-emerald-700 dark:text-emerald-400"
-                          : "bg-rose-500/12 text-rose-700 dark:text-rose-400"
-                      )}
-                    >
-                      {tx.type === "IN" ? (
-                        <ArrowDownLeft className="h-4 w-4 stroke-[2.2]" />
-                      ) : (
-                        <ArrowUpRight className="h-4 w-4 stroke-[2.2]" />
-                      )}
-                    </span>
-                    <div className="min-w-0">
-                      <p className="truncate text-sm font-semibold leading-tight">
-                        {tx.productName}
-                      </p>
-                      <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
-                        <span className="font-mono">{tx.barcode}</span> ·{" "}
-                        {formatDateTime(tx.createdAt)}
-                      </p>
-                    </div>
-                  </div>
-                  <div className="shrink-0 text-right">
-                    <p
-                      className={cn(
-                        "text-sm font-bold tabular-nums",
-                        tx.type === "IN"
-                          ? "text-emerald-600 dark:text-emerald-400"
-                          : "text-rose-600 dark:text-rose-400"
-                      )}
-                    >
-                      {tx.quantityChanged > 0
-                        ? `+${tx.quantityChanged}`
-                        : tx.quantityChanged}
-                    </p>
-                    <p className="text-[11px] text-muted-foreground tabular-nums">
-                      Bal: {tx.resultingStock}
-                    </p>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </Card>
-
-          {/* Desktop / tablet table */}
-          <Card className="hidden overflow-hidden rounded-2xl border-border/80 md:block">
-            <Table>
-              <TableHeader className="bg-muted/50">
-                <TableRow>
-                  <TableHead className="whitespace-nowrap pl-5">Time</TableHead>
-                  <TableHead>Product</TableHead>
-                  <TableHead className="whitespace-nowrap">Action</TableHead>
-                  <TableHead className="text-right whitespace-nowrap">
-                    Change
-                  </TableHead>
-                  <TableHead className="pr-5 text-right whitespace-nowrap">
-                    New Stock
-                  </TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {filtered.map((tx) => (
-                  <TableRow key={tx.id} className="hover:bg-muted/40">
-                    <TableCell className="whitespace-nowrap pl-5 text-xs text-muted-foreground">
-                      {formatDateTime(tx.createdAt)}
-                    </TableCell>
-                    <TableCell>
-                      <div>
-                        <p className="text-sm font-semibold leading-tight">
-                          {tx.productName}
-                        </p>
-                        <p className="font-mono text-[11px] text-muted-foreground">
-                          {tx.barcode}
-                        </p>
-                      </div>
-                    </TableCell>
-                    <TableCell>
-                      <Badge
-                        variant="secondary"
-                        className={cn(
-                          "gap-1 rounded-lg px-2 py-0.5 text-xs font-semibold",
-                          tx.type === "IN"
-                            ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300"
-                            : "bg-rose-100 text-rose-800 dark:bg-rose-900/40 dark:text-rose-300"
-                        )}
-                      >
-                        {tx.type === "IN" ? (
-                          <ArrowDownLeft className="h-3 w-3" />
-                        ) : (
-                          <ArrowUpRight className="h-3 w-3" />
-                        )}
-                        {tx.type}
-                      </Badge>
-                    </TableCell>
-                    <TableCell
-                      className={cn(
-                        "text-right font-bold tabular-nums",
-                        tx.type === "IN"
-                          ? "text-emerald-600 dark:text-emerald-400"
-                          : "text-rose-600 dark:text-rose-400"
-                      )}
-                    >
-                      {tx.quantityChanged > 0
-                        ? `+${tx.quantityChanged}`
-                        : tx.quantityChanged}
-                    </TableCell>
-                    <TableCell className="pr-5 text-right font-semibold tabular-nums">
-                      {tx.resultingStock}
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </Card>
-        </>
+        months.map(({ month, categories }) => (
+          <section key={month} className="space-y-3 pt-2">
+            <h2 className="flex items-center gap-2 text-base font-semibold tracking-tight">
+              <CalendarDays className="size-4 text-muted-foreground" />
+              {month}
+              <span className="ml-1 h-px flex-1 bg-border" />
+            </h2>
+            {categories.map(([category, rows]) => (
+              <CategoryHistory
+                key={category}
+                month={month}
+                category={category}
+                color={categoryColors[category]}
+                rows={rows}
+              />
+            ))}
+          </section>
+        ))
       )}
     </div>
+  );
+}
+
+function CategoryHistory({ month, category, color, rows }: {
+  month: string;
+  category: string;
+  color?: string;
+  rows: HistoryEntry[];
+}) {
+  const [exporting, setExporting] = useState(false);
+  const colors = getCategoryColorClasses(color);
+
+  async function exportGroup() {
+    setExporting(true);
+    try {
+      const { buildHistoryExport } = await import("@/lib/history-export");
+      const { blob, filename } = await buildHistoryExport(month, category, rows);
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(blob);
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+    } catch {
+      toast.error("Could not export this group. Please try again.");
+    } finally {
+      setExporting(false);
+    }
+  }
+
+  return (
+    <Card className="gap-0 rounded-2xl border-border/80 py-0">
+      <div className={cn(
+        "flex items-center justify-between gap-3 border-b border-current/10 px-4 py-2.5 md:px-5",
+        colors.badge
+      )}>
+        <span aria-hidden className={cn("w-1 shrink-0 self-stretch rounded-full", colors.bar)} />
+        <div className="flex min-w-0 flex-1 flex-col gap-1 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
+          <h3 className="text-sm font-semibold [overflow-wrap:anywhere]">{category}</h3>
+          <span className="shrink-0 text-xs font-medium tabular-nums">
+            {rows.length} {rows.length === 1 ? "transaction" : "transactions"}
+          </span>
+        </div>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className="rounded-lg border-current/15 bg-card/80 text-inherit hover:bg-card"
+          aria-label={`Export ${category} transactions for ${month} to Excel`}
+          disabled={exporting}
+          onClick={exportGroup}
+        >
+          {exporting ? <Loader2 className="animate-spin" /> : <Download />}
+          Export
+        </Button>
+      </div>
+      {/* Mobile-friendly card list */}
+      <div className="divide-y divide-border/70 md:hidden">
+        {rows.map((tx) => (
+          <div
+            key={tx.id}
+            className="flex items-center justify-between gap-3 px-4 py-3.5"
+          >
+            <div className="flex min-w-0 items-center gap-3">
+              <span
+                className={cn(
+                  "flex h-9 w-9 shrink-0 items-center justify-center rounded-xl",
+                  tx.type === "IN"
+                    ? "bg-emerald-500/12 text-emerald-700 dark:text-emerald-400"
+                    : "bg-rose-500/12 text-rose-700 dark:text-rose-400"
+                )}
+              >
+                {tx.type === "IN" ? (
+                  <ArrowDownLeft className="h-4 w-4 stroke-[2.2]" />
+                ) : (
+                  <ArrowUpRight className="h-4 w-4 stroke-[2.2]" />
+                )}
+              </span>
+              <div className="min-w-0">
+                <p className="truncate text-sm font-semibold leading-tight">
+                  {tx.productName}
+                </p>
+                <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
+                  <span className="font-mono">{tx.barcode}</span> ·{" "}
+                  {historyTime.format(new Date(tx.createdAt))}
+                </p>
+              </div>
+            </div>
+            <div className="shrink-0 text-right">
+              <p
+                className={cn(
+                  "text-sm font-bold tabular-nums",
+                  tx.type === "IN"
+                    ? "text-emerald-600 dark:text-emerald-400"
+                    : "text-rose-600 dark:text-rose-400"
+                )}
+              >
+                {tx.quantityChanged > 0
+                  ? `+${tx.quantityChanged}`
+                  : tx.quantityChanged}
+              </p>
+              <p className="text-[11px] text-muted-foreground tabular-nums">
+                Bal: {tx.resultingStock}
+              </p>
+            </div>
+          </div>
+        ))}
+      </div>
+
+      {/* Desktop / tablet table */}
+      <Table className="hidden md:table" aria-label={category}>
+        <TableHeader className="text-muted-foreground">
+          <TableRow>
+            <TableHead className="whitespace-nowrap pl-5">Time</TableHead>
+            <TableHead>Product</TableHead>
+            <TableHead className="whitespace-nowrap">Action</TableHead>
+            <TableHead className="text-right whitespace-nowrap">
+              Change
+            </TableHead>
+            <TableHead className="pr-5 text-right whitespace-nowrap">
+              New Stock
+            </TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {rows.map((tx) => (
+            <TableRow key={tx.id} className="hover:bg-muted/40">
+              <TableCell className="whitespace-nowrap pl-5 text-xs text-muted-foreground">
+                {historyTime.format(new Date(tx.createdAt))}
+              </TableCell>
+              <TableCell>
+                <div>
+                  <p className="text-sm font-semibold leading-tight">
+                    {tx.productName}
+                  </p>
+                  <p className="font-mono text-[11px] text-muted-foreground">
+                    {tx.barcode}
+                  </p>
+                </div>
+              </TableCell>
+              <TableCell>
+                <Badge
+                  variant="secondary"
+                  className={cn(
+                    "gap-1 rounded-lg px-2 py-0.5 text-xs font-semibold",
+                    tx.type === "IN"
+                      ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300"
+                      : "bg-rose-100 text-rose-800 dark:bg-rose-900/40 dark:text-rose-300"
+                  )}
+                >
+                  {tx.type === "IN" ? (
+                    <ArrowDownLeft className="h-3 w-3" />
+                  ) : (
+                    <ArrowUpRight className="h-3 w-3" />
+                  )}
+                  {tx.type}
+                </Badge>
+              </TableCell>
+              <TableCell
+                className={cn(
+                  "text-right font-bold tabular-nums",
+                  tx.type === "IN"
+                    ? "text-emerald-600 dark:text-emerald-400"
+                    : "text-rose-600 dark:text-rose-400"
+                )}
+              >
+                {tx.quantityChanged > 0
+                  ? `+${tx.quantityChanged}`
+                  : tx.quantityChanged}
+              </TableCell>
+              <TableCell className="pr-5 text-right font-semibold tabular-nums">
+                {tx.resultingStock}
+              </TableCell>
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+    </Card>
   );
 }

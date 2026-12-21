@@ -1,22 +1,14 @@
 "use client";
 
 import { useState } from "react";
-import { Loader2, Plus, Tag, Trash2 } from "lucide-react";
+import { Check, Loader2, Pencil, Plus, Search, Tag, Tags, Trash2 } from "lucide-react";
 import { toast } from "sonner";
-import { createCategory, deleteCategory } from "@/actions/inventory";
-import {
-  CATEGORY_COLOR_OPTIONS,
-  getCategoryColorClasses,
-  type CategoryDTO,
-} from "@/lib/types";
+import { createCategory, deleteCategory, updateCategory } from "@/actions/inventory";
+import { CATEGORY_COLOR_OPTIONS, getCategoryColorClasses, type CategoryDTO } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
+  Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -25,185 +17,187 @@ interface CategoryManagerDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   categories: CategoryDTO[];
-  onCategoriesChange: (categories: CategoryDTO[]) => void;
 }
 
-export function CategoryManagerDialog({
-  open,
-  onOpenChange,
-  categories,
-  onCategoriesChange,
-}: CategoryManagerDialogProps) {
+type Screen =
+  | { mode: "list" | "create" }
+  | { mode: "edit" | "delete"; category: CategoryDTO };
+
+function categoryStats(category: CategoryDTO) {
+  const { productCount, totalUnits } = category;
+  return `${productCount} ${productCount === 1 ? "product" : "products"} · ${totalUnits.toLocaleString("en-US")} ${totalUnits === 1 ? "unit" : "units"}`;
+}
+
+export function CategoryManagerDialog({ open, onOpenChange, categories }: CategoryManagerDialogProps) {
+  const [screen, setScreen] = useState<Screen>({ mode: "list" });
+  const [query, setQuery] = useState("");
   const [name, setName] = useState("");
   const [color, setColor] = useState("emerald");
-  const [creating, setCreating] = useState(false);
-  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const selected = "category" in screen ? screen.category : null;
+  const deleting = screen.mode === "delete";
+  const inUse = deleting && Boolean(selected?.productCount);
+  const matches = categories.filter(c => c.name.toLowerCase().includes(query.trim().toLowerCase()));
+  const trimmed = name.trim();
+  const unchanged = selected && trimmed === selected.name && color === selected.color;
 
-  async function handleCreate(e: React.FormEvent) {
-    e.preventDefault();
-    const trimmed = name.trim();
-    if (!trimmed) return;
-
-    setCreating(true);
-    try {
-      const result = await createCategory({
-        name: trimmed,
-        color: color as "slate" | "emerald" | "sky" | "violet" | "amber" | "rose",
-      });
-      if (!result.ok) {
-        toast.error(result.error);
-        return;
-      }
-
-      const next = [...categories, result.data].sort((a, b) =>
-        a.name.localeCompare(b.name)
-      );
-      onCategoriesChange(next);
-      setName("");
-      toast.success(`Added category "${result.data.name}"`);
-    } catch {
-      toast.error("Failed to create category.");
-    } finally {
-      setCreating(false);
-    }
+  function show(next: Screen) {
+    setError("");
+    setName("category" in next ? next.category.name : "");
+    setColor("category" in next ? next.category.color : "emerald");
+    setScreen(next);
   }
 
-  async function handleDelete(category: CategoryDTO) {
-    setDeletingId(category.id);
+  async function submit(event: React.FormEvent) {
+    event.preventDefault();
+    if (busy || inUse || screen.mode === "list") return;
+    setBusy(true);
+    setError("");
     try {
-      const result = await deleteCategory(category.id);
+      const input = { name: trimmed, color: color as Parameters<typeof createCategory>[0]["color"] };
+      const result = screen.mode === "delete"
+        ? await deleteCategory(screen.category.id, screen.category.name)
+        : screen.mode === "edit"
+          ? await updateCategory(screen.category.id, screen.category.name, input)
+          : await createCategory(input);
       if (!result.ok) {
-        toast.error(result.error);
+        setError(result.error);
         return;
       }
-      onCategoriesChange(categories.filter((c) => c.id !== category.id));
-      toast.success(`Removed category "${category.name}"`);
+      toast.success(deleting ? "Category deleted" : selected ? "Category updated" : "Category added");
+      setQuery("");
+      show({ mode: "list" });
     } catch {
-      toast.error("Failed to delete category.");
+      setError("Could not save the change. Please try again.");
     } finally {
-      setDeletingId(null);
+      setBusy(false);
     }
   }
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-md">
-        <DialogHeader>
-          <DialogTitle className="flex items-center gap-2">
-            <Tag className="h-4 w-4" />
-            Manage Categories
+    <Dialog open={open} onOpenChange={next => {
+      if (busy) return;
+      if (!next) {
+        show({ mode: "list" });
+        setQuery("");
+      }
+      onOpenChange(next);
+    }}>
+      <DialogContent className="flex max-h-[88dvh] flex-col gap-0 overflow-hidden p-0 sm:max-w-xl">
+        <DialogHeader className="shrink-0 border-b px-5 py-5 pr-12">
+          <DialogTitle className="flex items-center gap-2.5 text-lg font-semibold tracking-tight">
+            <span className={cn("grid size-9 place-items-center rounded-xl",
+              deleting ? "bg-destructive/10 text-destructive" : "bg-primary/10 text-primary")}>
+              {deleting ? <Trash2 className="size-4" /> : <Tags className="size-5" />}
+            </span>
+            {screen.mode === "list" ? "Manage categories" : deleting ? "Delete category?" :
+              selected ? "Edit category" : "New category"}
           </DialogTitle>
-          <DialogDescription>
-            Organize your stock products into color-coded categories.
+          <DialogDescription className="text-xs leading-relaxed">
+            {screen.mode === "list"
+              ? `${categories.length} categories · ${categories.filter(c => c.productCount > 0).length} in use`
+              : deleting
+                ? inUse ? "This category still contains products." : "This permanently removes the empty category."
+                : selected ? "Changes apply to all linked products. Printed barcodes stay valid."
+                  : "Choose a name and color for this category."}
           </DialogDescription>
         </DialogHeader>
 
-        <form onSubmit={handleCreate} className="space-y-3 border-b pb-4">
-          <div className="space-y-1.5">
-            <Label htmlFor="new-cat-name">New Category Name</Label>
-            <div className="flex gap-2">
-              <Input
-                id="new-cat-name"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="e.g. Hardware, Cosmetics..."
-                className="h-10 rounded-xl"
-                required
-              />
-              <Button
-                type="submit"
-                disabled={creating || !name.trim()}
-                className="h-10 shrink-0 rounded-xl px-4"
-              >
-                {creating ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : (
-                  <>
-                    <Plus className="mr-1 h-4 w-4" />
-                    Add
-                  </>
-                )}
+        {screen.mode === "list" ? (
+          <>
+            <div className="flex shrink-0 gap-2 px-4 py-3 sm:px-5">
+              <div className="relative min-w-0 flex-1">
+                <Search aria-hidden className="absolute top-3 left-3 size-4 text-muted-foreground" />
+                <Input aria-label="Search categories" placeholder="Search categories" value={query}
+                  onChange={e => setQuery(e.target.value)} className="h-10 rounded-xl pl-9" />
+              </div>
+              <Button className="h-10 rounded-xl px-3" onClick={() => show({ mode: "create" })}>
+                <Plus /> Add<span className="hidden sm:inline">category</span>
               </Button>
             </div>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <span className="text-xs font-medium text-muted-foreground">
-              Color:
-            </span>
-            <div className="flex gap-1.5">
-              {CATEGORY_COLOR_OPTIONS.map((key) => {
-                const classes = getCategoryColorClasses(key);
-                const selected = color === key;
-                return (
-                  <button
-                    key={key}
-                    type="button"
-                    aria-label={`Select ${key} color`}
-                    onClick={() => setColor(key)}
-                    className={cn(
-                      "flex h-7 w-7 items-center justify-center rounded-full border-2 transition-transform active:scale-95",
-                      selected
-                        ? "border-foreground scale-110"
-                        : "border-transparent"
-                    )}
-                  >
-                    <span className={cn("h-4 w-4 rounded-full", classes.dot)} />
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        </form>
-
-        <div className="space-y-2 pt-1">
-          {categories.length === 0 ? (
-            <p className="py-6 text-center text-xs text-muted-foreground">
-              No categories yet. Add one above.
-            </p>
-          ) : (
-            categories.map((cat) => {
-              const classes = getCategoryColorClasses(cat.color);
-              return (
-                <div
-                  key={cat.id}
-                  className="flex items-center justify-between gap-3 rounded-xl border border-border/80 px-3 py-2.5"
-                >
-                  <div className="flex min-w-0 items-center gap-2.5">
-                    <span
-                      className={cn("h-3 w-3 shrink-0 rounded-full", classes.dot)}
-                    />
-                    <div className="min-w-0">
-                      <p className="truncate text-sm font-semibold">
-                        {cat.name}
-                      </p>
-                      <p className="text-[11px] text-muted-foreground tabular-nums">
-                        {cat.productCount}{" "}
-                        {cat.productCount === 1 ? "product" : "products"} ·{" "}
-                        {cat.totalUnits} units
-                      </p>
-                    </div>
+            <ul aria-label="Categories" className="min-h-0 divide-y overflow-y-auto overscroll-contain border-t px-4 pb-2 sm:px-5">
+              {matches.map(cat => (
+                <li key={cat.id} className="flex items-center gap-2 py-3 sm:gap-3">
+                  <span className={cn("grid size-9 shrink-0 place-items-center rounded-xl", getCategoryColorClasses(cat.color).badge)}>
+                    <Tag className="size-4" aria-hidden />
+                  </span>
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    <p className="font-semibold [overflow-wrap:anywhere]">{cat.name}</p>
+                    <p className="text-xs text-muted-foreground tabular-nums">{categoryStats(cat)}</p>
                   </div>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon"
-                    disabled={deletingId === cat.id}
-                    onClick={() => void handleDelete(cat)}
-                    aria-label={`Delete ${cat.name}`}
-                    className="h-8 w-8 shrink-0 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
-                  >
-                    {deletingId === cat.id ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    ) : (
-                      <Trash2 className="h-3.5 w-3.5" />
-                    )}
+                  <Button variant="outline" size="sm" title="Edit category" aria-label={`Edit ${cat.name}`}
+                    className="size-9 rounded-lg sm:w-auto" onClick={() => show({ mode: "edit", category: cat })}>
+                    <Pencil /><span className="hidden sm:inline">Edit</span>
                   </Button>
+                  <Button variant="ghost" size="icon" title="Delete category" aria-label={`Delete ${cat.name}`}
+                    className="rounded-lg text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                    onClick={() => show({ mode: "delete", category: cat })}>
+                    <Trash2 />
+                  </Button>
+                </li>
+              ))}
+              {!matches.length && <li className="py-10 text-center text-muted-foreground">
+                {categories.length ? "No matching categories" : "Add your first category to get started."}
+              </li>}
+            </ul>
+          </>
+        ) : (
+          <form onSubmit={submit} className="min-h-0 space-y-5 overflow-y-auto p-5">
+            {deleting && selected ? (
+              <div className="space-y-3">
+                <div className="rounded-xl bg-muted/60 p-4">
+                  <p className="font-semibold [overflow-wrap:anywhere]">{selected.name}</p>
+                  <p className="text-xs text-muted-foreground">{categoryStats(selected)}</p>
                 </div>
-              );
-            })
-          )}
-        </div>
+                {inUse && <p className="text-sm leading-relaxed">
+                  Only empty categories can be deleted. You can rename this category to keep its products and piece labels together.
+                </p>}
+              </div>
+            ) : (
+              <>
+                <div className="space-y-2">
+                  <Label htmlFor="category-name">Category name</Label>
+                  <Input id="category-name" autoFocus required maxLength={80} disabled={busy}
+                    value={name} placeholder="e.g. Office Supplies" className="h-11 rounded-xl"
+                    onChange={e => { setName(e.target.value); setError(""); }} />
+                </div>
+                <fieldset disabled={busy} className="space-y-2">
+                  <legend className="text-sm font-medium">Category color</legend>
+                  <div className="flex flex-wrap gap-2">
+                    {CATEGORY_COLOR_OPTIONS.map(key => (
+                      <button key={key} type="button" title={key} aria-label={`Select ${key}`}
+                        aria-pressed={color === key} onClick={() => setColor(key)}
+                        className={cn("grid size-8 place-items-center rounded-full focus-visible:outline-offset-4",
+                          getCategoryColorClasses(key).dot, color === key && "ring-2 ring-foreground ring-offset-2 ring-offset-background")}>
+                        {color === key && <Check className="size-4 text-white" strokeWidth={3} />}
+                      </button>
+                    ))}
+                  </div>
+                </fieldset>
+                <div className={cn("flex items-center gap-2 rounded-xl px-4 py-3 font-semibold", getCategoryColorClasses(color).badge)}>
+                  <Tag className="size-4 shrink-0" />
+                  <span className="[overflow-wrap:anywhere]">{trimmed || "Category preview"}</span>
+                </div>
+              </>
+            )}
+            {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+            <DialogFooter>
+              <Button variant="outline" type="button" disabled={busy} onClick={() => show({ mode: "list" })}>Cancel</Button>
+              {inUse && selected ? (
+                <Button type="button" onClick={() => show({ mode: "edit", category: selected })}>
+                  <Pencil /> Edit category
+                </Button>
+              ) : (
+                <Button type="submit" disabled={busy || (!deleting && (!trimmed || Boolean(unchanged)))}
+                  className={deleting ? "bg-destructive text-white hover:bg-destructive/90" : ""}>
+                  {busy && <Loader2 className="animate-spin" />}
+                  {deleting ? "Delete category" : selected ? "Save changes" : "Add category"}
+                </Button>
+              )}
+            </DialogFooter>
+          </form>
+        )}
       </DialogContent>
     </Dialog>
   );

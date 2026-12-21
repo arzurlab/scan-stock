@@ -2,7 +2,6 @@ import { Suspense } from "react";
 import Link from "next/link";
 import { connection } from "next/server";
 import { Eye, ShieldAlert } from "lucide-react";
-import { getCategories } from "@/actions/inventory";
 import { requirePageSession } from "@/lib/auth-session";
 import { canEditStock } from "@/lib/roles";
 import { buttonVariants } from "@/components/ui/button";
@@ -54,17 +53,18 @@ async function ProtectedScanner() {
     );
   }
 
-  const categories = await getCategories();
-  return <BarcodeScanner categories={categories} />;
+  return <BarcodeScanner />;
 }
 
 export default function ScanPage() {
   return (
-    <div className="space-y-4">
+    <div className="space-y-3 sm:space-y-4">
       <div>
-        <h1 className="text-2xl font-bold tracking-tight">Barcode Scanner</h1>
-        <p className="text-sm text-muted-foreground">
-          Scan EAN-13, UPC-A, Code-128, or QR codes to update stock instantly
+        <h1 className="font-heading text-xl font-bold tracking-tight sm:text-2xl">
+          Barcode Scanner
+        </h1>
+        <p className="hidden text-sm text-muted-foreground sm:block">
+          Receive new items by SKU or scan a piece label to update its stock status.
         </p>
       </div>
       <Suspense

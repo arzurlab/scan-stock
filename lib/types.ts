@@ -2,22 +2,72 @@ export type TransactionAction = "IN" | "OUT";
 
 export interface CategoryDTO {
   id: string;
+  code?: number;
   name: string;
   color: string;
   productCount: number;
   totalUnits: number;
+  totalIndividualUnits?: number;
+  totalValue?: number;
+  lowStockCount?: number;
+  reorderCost?: number;
 }
 
 export interface ProductDTO {
   id: string;
+  code: number;
+  lastSerial: number;
   barcode: string;
   name: string;
   category: string;
+  unitType: string;
+  unitsPerBox: number;
   quantity: number;
   lowStockThreshold: number;
   unitPrice: number;
   createdAt: string;
   updatedAt: string;
+}
+
+export const UNIT_TYPE_OPTIONS = [
+  { value: "pcs", label: "Pieces (pcs)" },
+  { value: "can", label: "Cans (can)" },
+  { value: "bottle", label: "Bottles (btl)" },
+  { value: "pair", label: "Pairs (pair)" },
+  { value: "box", label: "Boxes (box)" },
+] as const;
+
+export function formatUnitLabel(
+  unitType: string | null | undefined,
+  count: number
+): string {
+  const normalized = (unitType ?? "pcs").trim().toLowerCase() || "pcs";
+  if (normalized === "pcs") return "pcs";
+  if (count === 1) return normalized;
+  if (normalized === "box") return "boxes";
+  return `${normalized}s`;
+}
+
+export function formatStockBreakdown(
+  quantity: number,
+  unitType: string | null | undefined = "pcs",
+  unitsPerBox: number | null | undefined = 1
+): string {
+  const perBox = Math.max(1, unitsPerBox ?? 1);
+  const unitLabel = formatUnitLabel(unitType, quantity);
+  if (perBox <= 1) {
+    return `${quantity} ${unitLabel}`;
+  }
+  const boxes = Math.floor(quantity / perBox);
+  const remainder = quantity % perBox;
+  if (boxes === 0) {
+    return `${quantity} ${unitLabel}`;
+  }
+  const boxLabel = boxes === 1 ? "box" : "boxes";
+  if (remainder === 0) {
+    return `${quantity} ${unitLabel} (${boxes} ${boxLabel})`;
+  }
+  return `${quantity} ${unitLabel} (${boxes} ${boxLabel} + ${remainder})`;
 }
 
 export interface TransactionDTO {
@@ -35,8 +85,10 @@ export interface TransactionDTO {
 export interface DashboardData {
   totalProducts: number;
   totalItemsInStock: number;
+  totalIndividualUnits: number;
   totalInventoryValue: number;
   lowStockCount: number;
+  estimatedReorderBudget: number;
   lowStockProducts: ProductDTO[];
   categoryBreakdown: CategoryDTO[];
   recentTransactions: TransactionDTO[];
@@ -86,6 +138,10 @@ export const CATEGORY_COLOR_OPTIONS = Object.keys(CATEGORY_COLOR_MAP);
 
 export function getCategoryColorClasses(color?: string) {
   return CATEGORY_COLOR_MAP[color ?? "slate"] ?? CATEGORY_COLOR_MAP.slate;
+}
+
+export function getTargetParLevel(lowStockThreshold: number): number {
+  return Math.max(lowStockThreshold * 2, 15);
 }
 
 export function getStockStatus(quantity: number, threshold: number): {
