@@ -25,6 +25,11 @@ const deleteUserSchema = z.object({
   userId: z.string().trim().min(1, "User ID is required"),
 });
 
+const transferOwnershipSchema = z.object({
+  targetUserId: z.string().trim().min(1, "Target user ID is required"),
+  previousOwnerRole: z.enum(["EDITOR", "VIEWER"]).default("EDITOR"),
+});
+
 function serializeUser(u: {
   id: string;
   name: string;
@@ -256,5 +261,75 @@ export async function deleteTeamUser(input: {
   } catch (error) {
     console.error("deleteTeamUser error:", error);
     return handleOwnerActionError(error, "Could not remove user.");
+  }
+}
+
+export async function transferOwnership(input: {
+  targetUserId: string;
+  previousOwnerRole?: "EDITOR" | "VIEWER";
+}): Promise<
+  ActionResult<{
+    newOwnerId: string;
+    newOwnerName: string;
+    previousOwnerRole: "EDITOR" | "VIEWER";
+  }>
+> {
+  try {
+    const { session } = await requireOwnerSession();
+
+    const parsed = transferOwnershipSchema.safeParse(input);
+    if (!parsed.success) {
+      return {
+        ok: false,
+        error: parsed.error.issues[0]?.message ?? "Invalid transfer request.",
+        code: "VALIDATION",
+      };
+    }
+
+    const { targetUserId, previousOwnerRole } = parsed.data;
+
+    if (targetUserId === session.user.id) {
+      return {
+        ok: false,
+        error: "You already own this workspace.",
+      };
+    }
+
+    const target = await prisma.user.findUnique({
+      where: { id: targetUserId },
+      select: { id: true, name: true, role: true },
+    });
+    if (!target) {
+      return { ok: false, error: "Target user not found.", code: "NOT_FOUND" };
+    }
+
+    await prisma.$transaction([
+      prisma.user.update({
+        where: { id: targetUserId },
+        data: { role: "OWNER" },
+      }),
+      prisma.user.update({
+        where: { id: session.user.id },
+        data: { role: previousOwnerRole },
+      }),
+    ]);
+
+    revalidatePath("/team");
+    revalidatePath("/");
+    revalidatePath("/products");
+    revalidatePath("/scan");
+    revalidatePath("/history");
+
+    return {
+      ok: true,
+      data: {
+        newOwnerId: target.id,
+        newOwnerName: target.name,
+        previousOwnerRole,
+      },
+    };
+  } catch (error) {
+    console.error("transferOwnership error:", error);
+    return handleOwnerActionError(error, "Could not transfer ownership.");
   }
 }

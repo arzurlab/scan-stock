@@ -1,7 +1,9 @@
 "use client";
 
 import { useState, useTransition } from "react";
+import { useRouter } from "next/navigation";
 import {
+  ArrowRightLeft,
   Crown,
   Eye,
   EyeOff,
@@ -14,7 +16,12 @@ import {
   Users,
 } from "lucide-react";
 import { toast } from "sonner";
-import { createTeamUser, deleteTeamUser, updateUserRole } from "@/actions/users";
+import {
+  createTeamUser,
+  deleteTeamUser,
+  transferOwnership,
+  updateUserRole,
+} from "@/actions/users";
 import { ROLE_META, USER_ROLES, type TeamUserDTO, type UserRole } from "@/lib/roles";
 import { cn } from "@/lib/utils";
 import {
@@ -63,10 +70,15 @@ export function TeamManager({
   initialUsers: TeamUserDTO[];
   currentUserId: string;
 }) {
+  const router = useRouter();
   const [users, setUsers] = useState<TeamUserDTO[]>(initialUsers);
   const [addOpen, setAddOpen] = useState(false);
   const [busyUserId, setBusyUserId] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
+
+  // Transfer ownership state
+  const [transferTarget, setTransferTarget] = useState<TeamUserDTO | null>(null);
+  const [stepDownRole, setStepDownRole] = useState<"EDITOR" | "VIEWER">("EDITOR");
 
   // Add user form state
   const [name, setName] = useState("");
@@ -148,6 +160,31 @@ export function TeamManager({
 
       setUsers((prev) => prev.filter((u) => u.id !== userId));
       toast.success(`Removed ${target?.name ?? "user"} from workspace`);
+    });
+  }
+
+  function handleTransferOwnership() {
+    if (!transferTarget) return;
+    const target = transferTarget;
+    setBusyUserId(target.id);
+    startTransition(async () => {
+      const result = await transferOwnership({
+        targetUserId: target.id,
+        previousOwnerRole: stepDownRole,
+      });
+      setBusyUserId(null);
+
+      if (!result.ok) {
+        toast.error(result.error);
+        return;
+      }
+
+      toast.success(
+        `Ownership transferred to ${result.data.newOwnerName}. Your role is now ${ROLE_META[result.data.previousOwnerRole].label}.`
+      );
+      setTransferTarget(null);
+      router.push("/");
+      router.refresh();
     });
   }
 
@@ -392,6 +429,24 @@ export function TeamManager({
                     </SelectContent>
                   </Select>
 
+                  {!isSelf && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="icon"
+                      disabled={isBusy}
+                      aria-label={`Transfer ownership to ${member.name}`}
+                      title={`Transfer ownership to ${member.name}`}
+                      onClick={() => {
+                        setStepDownRole("EDITOR");
+                        setTransferTarget(member);
+                      }}
+                      className="h-9 w-9 rounded-xl text-amber-600 hover:bg-amber-50 hover:text-amber-700 dark:text-amber-400 dark:hover:bg-amber-950/40"
+                    >
+                      <ArrowRightLeft className="h-4 w-4" />
+                    </Button>
+                  )}
+
                   <AlertDialog>
                     <AlertDialogTrigger
                       render={
@@ -434,6 +489,73 @@ export function TeamManager({
           })}
         </div>
       </Card>
+
+      {/* Transfer Ownership Dialog */}
+      <Dialog
+        open={transferTarget !== null}
+        onOpenChange={(open) => {
+          if (!open) setTransferTarget(null);
+        }}
+      >
+        <DialogContent className="rounded-3xl sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <Crown className="h-5 w-5 text-amber-500" />
+              Transfer Ownership
+            </DialogTitle>
+            <DialogDescription>
+              Make{" "}
+              <strong className="text-foreground">
+                {transferTarget?.name}
+              </strong>{" "}
+              ({transferTarget?.email}) the workspace Owner. They will get full
+              control over Team & Roles, and you will step down immediately.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-2 py-2">
+            <Label htmlFor="step-down-role">Your role after transfer</Label>
+            <Select
+              value={stepDownRole}
+              onValueChange={(v) =>
+                setStepDownRole((v as "EDITOR" | "VIEWER") ?? "EDITOR")
+              }
+            >
+              <SelectTrigger id="step-down-role" className="h-10 w-full rounded-xl">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="EDITOR">Editor — can scan & edit stock</SelectItem>
+                <SelectItem value="VIEWER">Viewer — read-only access</SelectItem>
+              </SelectContent>
+            </Select>
+            <p className="text-xs text-muted-foreground">
+              {ROLE_META[stepDownRole].description}
+            </p>
+          </div>
+
+          <DialogFooter className="gap-2 pt-2">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={isPending}
+              onClick={() => setTransferTarget(null)}
+              className="h-10 rounded-xl"
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              disabled={isPending}
+              onClick={handleTransferOwnership}
+              className="h-10 rounded-xl bg-amber-600 font-semibold text-white hover:bg-amber-500"
+            >
+              {isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+              Transfer Ownership
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
