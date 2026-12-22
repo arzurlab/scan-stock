@@ -13,6 +13,33 @@ import { Input } from "@/components/ui/input";
 type Piece = { barcode: string; inStock: boolean };
 type Filter = "all" | "in" | "out";
 
+// DYMO 30251 at 300 dpi. An 18-digit Code 128 C symbol spans 134 modules.
+function drawLabel(svg: SVGSVGElement, sku: string, barcode: string, render: typeof import("jsbarcode")) {
+  render(svg, barcode, {
+    format: "CODE128C", width: 6, height: 156, displayValue: false,
+    marginLeft: 123, marginRight: 123, marginTop: 92, marginBottom: 90,
+  });
+
+  function caption(value: string, baseline: number, size: number) {
+    const text = svg.ownerDocument.createElementNS("http://www.w3.org/2000/svg", "text");
+    text.setAttribute("x", "50%");
+    text.setAttribute("y", String(baseline));
+    text.setAttribute("text-anchor", "middle");
+    text.setAttribute("font-family", "Arial, sans-serif");
+    text.setAttribute("font-size", String(size));
+    text.setAttribute("fill", "black");
+    text.textContent = value;
+    svg.appendChild(text);
+    if (text.getComputedTextLength() > 900) {
+      text.setAttribute("textLength", "900");
+      text.setAttribute("lengthAdjust", "spacingAndGlyphs");
+    }
+  }
+
+  caption(sku, 71, 54);
+  caption(barcode, 305, 48);
+}
+
 export async function printLabels(product: ProductDTO, pieces: Piece[]) {
   const { default: render } = await import("jsbarcode");
   const frame = document.createElement("iframe");
@@ -22,24 +49,20 @@ export async function printLabels(product: ProductDTO, pieces: Piece[]) {
   const page = frame.contentDocument!;
   const style = page.createElement("style");
   style.textContent = `
-    @page { margin: 10mm }
-    body { margin: 0; font: 10pt Arial, sans-serif; color: black }
-    section { display:inline-block; vertical-align:top; width: 88mm; padding: 3mm;
-      text-align:center; break-inside:avoid; overflow-wrap:anywhere; outline: 1px dashed #ccc }
-    svg { display:block; width:100%; height:auto }
-    code { font-size:11pt }
+    @page { size: 3.5in 1.125in; margin: 0 }
+    body { margin: 0 }
+    section { break-inside: avoid }
+    section + section { break-before: page }
+    svg { display: block; width: 3.5in; height: 1.125in }
   `;
   page.head.appendChild(style);
   try {
     for (const { barcode } of pieces) {
       const label = page.createElement("section");
-      label.textContent = product.category + " · " + product.name;
       const svg = page.createElementNS("http://www.w3.org/2000/svg", "svg");
-      const digits = page.createElement("code");
-      digits.textContent = formatPieceCode(barcode);
-      label.append(svg, digits);
+      label.append(svg);
       page.body.appendChild(label);
-      render(svg, barcode, { format: "CODE128C", width: 2, height: 52, margin: 22, displayValue: false });
+      drawLabel(svg, product.barcode, barcode, render);
     }
     frame.contentWindow!.addEventListener("afterprint", () => frame.remove(), { once: true });
     frame.contentWindow!.print();
@@ -49,26 +72,25 @@ export async function printLabels(product: ProductDTO, pieces: Piece[]) {
   }
 }
 
-export function PiecePreview({ piece }: { piece: Piece }) {
+export function PiecePreview({ piece, sku }: { piece: Piece; sku: string }) {
   const svg = useRef<SVGSVGElement>(null);
   useEffect(() => {
     let active = true;
     import("jsbarcode").then(({ default: render }) => {
       if (active && svg.current) {
-        render(svg.current, piece.barcode, {
-          format: "CODE128C", width: 2, height: 60, margin: 22, displayValue: false,
-        });
+        drawLabel(svg.current, sku, piece.barcode, render);
       }
     }).catch(() => {
       if (active) toast.error("Could not draw the barcode. Use the number below.");
     });
     return () => { active = false; };
-  }, [piece.barcode]);
+  }, [piece.barcode, sku]);
 
   return (
     <div className="rounded-xl border bg-white px-2 pb-3 text-center text-slate-950">
-      <svg ref={svg} aria-hidden className="mx-auto h-auto w-full max-w-80" />
-      <code className="select-all text-sm tracking-wide">{formatPieceCode(piece.barcode)}</code>
+      <svg ref={svg} role="img" aria-label={`SKU ${sku}, piece ${piece.barcode}`}
+        className="peer mx-auto block aspect-[28/9] h-auto w-full empty:hidden" />
+      <code className="hidden select-all peer-empty:block">{piece.barcode}</code>
       <p className={piece.inStock ? "text-xs font-semibold text-emerald-700" : "text-xs font-semibold text-slate-600"}>
         {piece.inStock ? "In stock" : "Not in stock"}
       </p>
@@ -208,7 +230,7 @@ export function PieceLabels({ product, compact, canEdit }: {
           {batch && <strong>New labels ({visible.length})</strong>}
           {!busy && current && (
             <div className="space-y-2">
-              <PiecePreview key={current.barcode} piece={current} />
+              <PiecePreview key={current.barcode} piece={current} sku={product.barcode} />
               <div className="flex items-center justify-between gap-1">
                 <Button size="sm" variant="outline" disabled={!offset && !index}
                   onClick={() => index ? setIndex(index - 1) : previousPage()}>

@@ -670,7 +670,7 @@ export function BarcodeScanner() {
                 {receipt.product.name} · {receipt.product.quantity} now in stock
               </DialogDescription>
             </DialogHeader>
-            <PiecePreview piece={{ barcode: receipt.barcode, inStock: true }} />
+            <PiecePreview sku={receipt.product.barcode} piece={{ barcode: receipt.barcode, inStock: true }} />
             <p className="text-sm text-muted-foreground">
               Attach this label to the new piece. Stock has already increased by one.
             </p>
