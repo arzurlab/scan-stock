@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import {
   Camera,
   CameraOff,
@@ -16,7 +17,8 @@ import {
   XCircle,
 } from "lucide-react";
 import { toast } from "sonner";
-import { scanAdjustStock } from "@/actions/inventory";
+import { getCategories, scanAdjustStock } from "@/actions/inventory";
+import { ProductFormDialog } from "@/components/product-form-dialog";
 import { broadcastInventoryUpdate } from "@/hooks/use-inventory-sync";
 import { playErrorFeedback, playSuccessFeedback } from "@/lib/sound";
 import type {
@@ -50,6 +52,11 @@ interface SessionLogItem {
 export function BarcodeScanner() {
   const [mode, setMode] = useState<TransactionAction>("IN");
   const [manualBarcode, setManualBarcode] = useState("");
+  const [unknownPiece, setUnknownPiece] = useState("");
+  const [registration, setRegistration] = useState<{
+    sku: string;
+    categories: Awaited<ReturnType<typeof getCategories>>;
+  } | null>(null);
   const [receipt, setReceipt] = useState<{ product: ProductDTO; barcode: string } | null>(null);
   const [isScanning, setIsScanning] = useState(false);
   const [isStarting, setIsStarting] = useState(false);
@@ -170,7 +177,18 @@ export function BarcodeScanner() {
         }
 
         playErrorFeedback();
-        toast.error(result.error);
+        if (result.code === "NOT_FOUND") {
+          if (scannerRef.current) await stopCamera();
+          if (/^\d{18}$/.test(barcode.replace(/[ -]/g, ""))) {
+            setUnknownPiece(barcode);
+          } else {
+            const categories = await getCategories().catch(() => undefined);
+            if (categories) setRegistration({ sku: barcode, categories });
+            else toast.error(result.error);
+          }
+        } else {
+          toast.error(result.error);
+        }
         setSessionLog((prev) => [
           {
             id: `err-${now}`,
@@ -632,7 +650,7 @@ export function BarcodeScanner() {
                     <p className="truncate text-sm font-semibold">
                       {item.productName ?? item.barcode}
                     </p>
-                    <p className="truncate text-xs text-muted-foreground">
+                    <p className="break-words text-xs text-muted-foreground">
                       <span className="font-mono">{item.barcode}</span> ·{" "}
                       {item.message}
                     </p>
@@ -661,6 +679,38 @@ export function BarcodeScanner() {
         </Card>
       )}
       </div>
+      <ProductFormDialog
+        open={registration !== null}
+        onOpenChange={open => { if (!open) setRegistration(null); }}
+        prefillBarcode={registration?.sku}
+        categories={registration?.categories}
+        title="Unknown SKU"
+        description="Register this SKU only for a new product. Leave opening stock at zero to receive it with your next scan."
+        onSuccess={product => {
+          broadcastInventoryUpdate();
+          if (product.quantity === 0) setManualBarcode(product.barcode);
+          else toast.info("Opening stock is already counted. Print labels from Products → View pieces.");
+        }}
+      />
+      <Dialog open={!!unknownPiece} onOpenChange={open => { if (!open) setUnknownPiece(""); }}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Unknown piece label</DialogTitle>
+            <DialogDescription>
+              The scanner read <code className="break-all">{unknownPiece}</code>, but this piece
+              isn’t registered. Stock hasn’t changed.
+            </DialogDescription>
+          </DialogHeader>
+          <p className="text-sm">
+            For an item already counted, find its SKU in Products, open View pieces and
+            print its existing label. For a new arrival, enter the product SKU in Stock In.
+          </p>
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" onClick={() => setUnknownPiece("")}>Close</Button>
+            <Link href="/products" className="self-center px-3 text-sm font-medium underline">Open Products</Link>
+          </div>
+        </DialogContent>
+      </Dialog>
       <Dialog open={receipt !== null} onOpenChange={open => { if (!open) setReceipt(null); }}>
         {receipt && (
           <DialogContent className="max-h-[90dvh] overflow-y-auto">
