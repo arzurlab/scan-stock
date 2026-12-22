@@ -36,6 +36,16 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
 const SCAN_COOLDOWN_MS = 1800;
 const SCANNER_ELEMENT_ID = "scanstock-qr-reader";
+// html5-qrcode sizes its decode canvas from the reader's layout width.
+// Scale only the preview so a phone-sized screen retains the narrow Code 128 bars.
+const READER_WIDTH = 1080;
+const SCAN_ASPECT = 3;
+const CAMERA_CONSTRAINTS: MediaTrackConstraints = {
+  facingMode: { ideal: "environment" },
+  width: { ideal: 1920 },
+  height: { ideal: 1080 },
+  advanced: [{ focusMode: "continuous" } as MediaTrackConstraintSet],
+};
 
 interface SessionLogItem {
   id: string;
@@ -69,6 +79,7 @@ export function BarcodeScanner() {
   const [sessionLog, setSessionLog] = useState<SessionLogItem[]>([]);
 
   const scannerRef = useRef<import("html5-qrcode").Html5Qrcode | null>(null);
+  const readerRef = useRef<HTMLDivElement>(null);
   const modeRef = useRef<TransactionAction>(mode);
   const isProcessingRef = useRef(false);
   const lastScanTimeRef = useRef<number>(0);
@@ -77,6 +88,19 @@ export function BarcodeScanner() {
   useEffect(() => {
     modeRef.current = mode;
   }, [mode]);
+
+  useEffect(() => {
+    const reader = readerRef.current;
+    const viewport = reader?.parentElement;
+    if (!reader || !viewport) return;
+    const resize = () => {
+      reader.style.transform = `scale(${viewport.clientWidth / READER_WIDTH})`;
+    };
+    resize();
+    const observer = new ResizeObserver(resize);
+    observer.observe(viewport);
+    return () => observer.disconnect();
+  }, []);
 
   const stopCamera = useCallback(async () => {
     const instance = scannerRef.current;
@@ -245,16 +269,14 @@ export function BarcodeScanner() {
       await html5QrCode.start(
         { facingMode: "environment" },
         {
-          fps: 12,
-          qrbox: (viewfinderWidth, viewfinderHeight) => {
-            const width = Math.min(Math.floor(viewfinderWidth * 0.8), 320);
-            const height = Math.min(Math.floor(viewfinderHeight * 0.55), 180);
-            return {
-              width: Math.max(width, 200),
-              height: Math.max(height, 120),
-            };
-          },
-          aspectRatio: 1.333334,
+          fps: 10,
+          videoConstraints: CAMERA_CONSTRAINTS,
+          disableFlip: true,
+          // Include the white margins beyond the guide on both ends.
+          qrbox: (width, height) => ({
+            width,
+            height: Math.min(height, Math.round(width / SCAN_ASPECT)),
+          }),
         },
         (decodedText) => {
           void processBarcode(decodedText, "camera");
@@ -340,11 +362,13 @@ export function BarcodeScanner() {
         {/* Camera Viewfinder */}
         <Card className="overflow-hidden rounded-2xl border-border/80 bg-slate-950 shadow-xl shadow-slate-950/15 sm:rounded-3xl">
           <CardContent className="p-0">
-            <div className="relative min-h-[220px] max-h-[38vh] w-full overflow-hidden bg-slate-950 sm:max-h-none sm:min-h-[320px] lg:min-h-[420px]">
-            <div
-              id={SCANNER_ELEMENT_ID}
-              className="w-full overflow-hidden [&_video]:max-h-[38vh] [&_video]:w-full [&_video]:object-cover sm:[&_video]:max-h-none"
-            />
+            <div className="relative flex aspect-[4/3] min-h-[220px] w-full items-center justify-center overflow-hidden bg-slate-950">
+              <div
+                ref={readerRef}
+                id={SCANNER_ELEMENT_ID}
+                style={{ width: READER_WIDTH }}
+                className="shrink-0"
+              />
 
             {!isScanning && (
               <div className="absolute inset-0 flex flex-col items-center justify-center gap-3.5 px-6 text-center text-slate-200">
@@ -399,8 +423,11 @@ export function BarcodeScanner() {
             {isScanning && (
               <>
                 {/* Animated targeting overlay */}
-                <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-                  <div className="relative h-36 w-64 max-w-[78%]">
+                <div
+                  className="pointer-events-none absolute inset-x-0 top-1/2 -translate-y-1/2"
+                  style={{ aspectRatio: SCAN_ASPECT }}
+                >
+                  <div className="absolute inset-x-[6%] inset-y-0">
                     <span
                       className={cn(
                         "absolute left-0 top-0 h-6 w-6 rounded-tl-xl border-l-4 border-t-4",
@@ -437,6 +464,10 @@ export function BarcodeScanner() {
                     )}
                   </div>
                 </div>
+
+                <p className="pointer-events-none absolute inset-x-0 bottom-3 mx-auto w-fit rounded-full bg-black/70 px-3 py-1 text-center text-xs text-white">
+                  Fit all bars inside the corners. Hold steady.
+                </p>
 
                 {/* Live status pill */}
                 <div className="pointer-events-none absolute inset-x-0 top-3 flex justify-center">
