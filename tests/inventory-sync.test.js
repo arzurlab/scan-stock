@@ -12,8 +12,9 @@ const piece = { barcode: "000100000100000006", productId: item.id, inStock: fals
 const db = {
   $transaction: async run => run(db),
   stockPiece: {
-    findUnique: async ({ where }) => where.barcode === piece.barcode ? piece : null,
+    findUnique: async ({ where }) => where.barcode === piece.barcode ? { ...piece, product: item } : null,
     updateMany: async ({ where, data }) => {
+      if (where.product && (where.product.barcode !== item.barcode || where.product.name !== item.name)) return { count: 0 };
       if (where.barcode !== piece.barcode || where.inStock !== piece.inStock) return { count: 0 };
       piece.inStock = data.inStock;
       return { count: 1 };
@@ -167,6 +168,53 @@ test("Stock In issues a distinct piece per SKU scan and rejects unknown SKUs and
     delete item.lastSerial;
     Object.assign(item, saved);
     ledger.splice(0, ledger.length - previousLength);
+  }
+});
+
+test("camera pairs the printed name or SKU with a registered piece or box before either stock movement", async () => {
+  const saved = { ...item };
+  const before = ledger.length;
+  const original = db.$transaction;
+  const category = { name: item.category, id: "cat1", code: 1 };
+  db.$transaction = async run => run({
+    ...db,
+    category: { update: async ({ data }) => Object.assign(category, data) },
+    product: { ...db.product, updateMany: async ({ where, data }) => {
+      if (where.category === item.category) Object.assign(item, data);
+    } },
+  });
+  try {
+    for (const [labelUnit, sku] of [["box", "123455432100"], ["pcs", "AB-001"]]) {
+      item.barcode = sku;
+      item.name = "Mineral Water 500 ml";
+      expect((await updateCategory(category.id, category.name, { name: category.name, labelUnit })).ok).toBe(true);
+      expect(category.labelUnit).toBe(labelUnit);
+      expect(item.unitType).toBe(labelUnit);
+      for (const type of ["IN", "OUT"]) {
+        const scan = printedSku => scanAdjustStock({ type, barcode: piece.barcode, printedSku });
+        const count = ledger.length;
+        const qty = item.quantity;
+        expect((await scan("wrong")).code).toBe("LABEL_MISMATCH");
+        expect((await scan(" ")).code).toBe("VALIDATION");
+        expect(piece.inStock).toBe(type === "OUT");
+        expect(item.quantity).toBe(qty);
+        expect(ledger.length).toBe(count);
+        expect((await scan("Mineral Water")).code).toBe("LABEL_MISMATCH");
+        const caption = (type === "IN") === (labelUnit === "box") ? sku : " MINERAL   water 500 ML ";
+        const result = await scan(caption);
+        expect(result.data.product.name).toBe(item.name);
+        expect(result.data.product.barcode).toBe(sku);
+        expect(result.data.product.unitType).toBe(labelUnit);
+        expect(result.data.transaction.barcode).toBe(piece.barcode);
+        expect(result.data.transaction.quantityChanged).toBe(type === "IN" ? 1 : -1);
+        expect((await scan(item.name)).code).toBe("DUPLICATE");
+        expect(ledger.length).toBe(count + 1);
+      }
+    }
+  } finally {
+    db.$transaction = original;
+    Object.assign(item, saved);
+    ledger.splice(0, ledger.length - before);
   }
 });
 

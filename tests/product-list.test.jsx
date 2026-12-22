@@ -30,6 +30,12 @@ test("list renders stock states, pack sizes and product-specific actions", () =>
   }
 });
 
+test("box products identify their serialized labels as boxes", () => {
+  const product = { ...products[0], unitType: "box" };
+  const html = renderToStaticMarkup(<PieceLabels product={product} canEdit />);
+  expect(html).toContain("View boxes for " + product.name);
+});
+
 test("read-only list omits the actions column and edit controls", () => {
   const html = renderList(false);
   expect(html).toContain("View pieces for " + products[0].name);

@@ -82,6 +82,7 @@ export const CategoryScalarFieldEnum = {
   code: 'code',
   name: 'name',
   color: 'color',
+  labelUnit: 'labelUnit',
   createdAt: 'createdAt',
   updatedAt: 'updatedAt'
 } as const

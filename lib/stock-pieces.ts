@@ -1,5 +1,5 @@
 import type { Prisma } from "@/generated/prisma/client";
-import { piecePrefix } from "./piece-codes";
+import { labelUnit, parsePieceCode, piecePrefix } from "./piece-codes";
 
 export async function issuePieces(tx: Prisma.TransactionClient, productId: string, count: number, inStock: boolean) {
   // Incrementing the counter locks the product until this batch commits.
@@ -19,36 +19,55 @@ export async function issuePieces(tx: Prisma.TransactionClient, productId: strin
   return { first: prefix + String(end - count + 1).padStart(8, "0"), count };
 }
 
+function normalizeName(text: string) {
+  return text.normalize("NFC").trim().replace(/\s+/g, " ").toLowerCase();
+}
+
 export async function movePiece(
-  tx: Prisma.TransactionClient, barcode: string, type: "IN" | "OUT", note?: string
+  tx: Prisma.TransactionClient, barcode: string, type: "IN" | "OUT", note?: string, printedText?: string
 ) {
   const incoming = type === "IN";
+  // The serial identifies the unit even if several products share a name.
+  const piece = await tx.stockPiece.findUnique({
+    where: { barcode },
+    include: { product: true },
+  });
+  if (!piece) return { ok: false, code: "NOT_FOUND", error: "Unknown piece or box label. For a new arrival, scan the product SKU in Stock In." } as const;
+  const { product } = piece;
+  if (printedText !== undefined && printedText !== product.barcode &&
+      normalizeName(printedText) !== normalizeName(product.name)) {
+    return {
+      ok: false, code: "LABEL_MISMATCH",
+      error: "The text above the bars matches neither the product name nor the SKU. Stock has not changed.",
+    } as const;
+  }
   // Only one concurrent scan can transition the piece from its prior state.
   const changed = await tx.stockPiece.updateMany({
-    where: { barcode, inStock: !incoming },
+    where: {
+      barcode, productId: piece.productId, inStock: !incoming,
+      ...(printedText !== undefined && { product: { barcode: product.barcode, name: product.name } }),
+    },
     data: { inStock: incoming },
   });
-  const piece = await tx.stockPiece.findUnique({ where: { barcode } });
-  if (!piece) return { ok: false, code: "NOT_FOUND", error: "Unknown piece label. For a new arrival, scan the product SKU in Stock In." } as const;
   if (!changed.count) {
     return {
-      ok: false, code: "DUPLICATE",
-      error: incoming ? "This piece is already in stock." : "This piece is already out of stock.",
+      ok: false, code: "DUPLICATE", product,
+      error: `${labelUnit(product.unitType)} already ${incoming ? "in" : "out of"} stock.`,
     } as const;
   }
   return recordMovement(tx, piece.productId, barcode, type, note);
 }
 
 export async function scanPieceOrSku(
-  tx: Prisma.TransactionClient, code: string, type: "IN" | "OUT", note?: string
+  tx: Prisma.TransactionClient, code: string, type: "IN" | "OUT", note?: string, printedText?: string
 ) {
-  const digits = code.replace(/[ -]/g, "");
-  if (/^\d{18}$/.test(digits)) {
-    const result = await movePiece(tx, digits, type, note);
+  const label = parsePieceCode(code);
+  if (label) {
+    const result = await movePiece(tx, label.barcode, type, note, printedText);
     return { ...result, generated: false };
   }
-  if (type === "OUT") {
-    return { ok: false, code: "VALIDATION", error: "Stock Out requires the unique 18-digit piece label." } as const;
+  if (printedText !== undefined || type === "OUT") {
+    return { ok: false, code: "VALIDATION", error: "Stock Out requires the 18-digit piece or box code below the bars." } as const;
   }
   const sku = await tx.product.findUnique({ where: { barcode: code }, select: { id: true } });
   if (!sku) {

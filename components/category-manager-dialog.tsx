@@ -33,6 +33,7 @@ export function CategoryManagerDialog({ open, onOpenChange, categories }: Catego
   const [query, setQuery] = useState("");
   const [name, setName] = useState("");
   const [color, setColor] = useState("emerald");
+  const [labelUnit, setLabelUnit] = useState<CategoryDTO["labelUnit"]>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const selected = "category" in screen ? screen.category : null;
@@ -40,12 +41,14 @@ export function CategoryManagerDialog({ open, onOpenChange, categories }: Catego
   const inUse = deleting && Boolean(selected?.productCount);
   const matches = categories.filter(c => c.name.toLowerCase().includes(query.trim().toLowerCase()));
   const trimmed = name.trim();
-  const unchanged = selected && trimmed === selected.name && color === selected.color;
+  const unchanged = selected && trimmed === selected.name && color === selected.color &&
+    labelUnit === (selected.labelUnit ?? null);
 
   function show(next: Screen) {
     setError("");
     setName("category" in next ? next.category.name : "");
     setColor("category" in next ? next.category.color : "emerald");
+    setLabelUnit("category" in next ? next.category.labelUnit ?? null : null);
     setScreen(next);
   }
 
@@ -55,7 +58,7 @@ export function CategoryManagerDialog({ open, onOpenChange, categories }: Catego
     setBusy(true);
     setError("");
     try {
-      const input = { name: trimmed, color: color as Parameters<typeof createCategory>[0]["color"] };
+      const input = { name: trimmed, labelUnit, color: color as Parameters<typeof createCategory>[0]["color"] };
       const result = screen.mode === "delete"
         ? await deleteCategory(screen.category.id, screen.category.name)
         : screen.mode === "edit"
@@ -124,7 +127,7 @@ export function CategoryManagerDialog({ open, onOpenChange, categories }: Catego
                   </span>
                   <div className="min-w-0 flex-1 space-y-0.5">
                     <p className="font-semibold [overflow-wrap:anywhere]">{cat.name}</p>
-                    <p className="text-xs text-muted-foreground tabular-nums">{categoryStats(cat)}</p>
+                    <p className="text-xs text-muted-foreground tabular-nums">{categoryStats(cat)} · {cat.labelUnit === "box" ? "Box labels" : cat.labelUnit === "pcs" ? "Piece labels" : "Product units"}</p>
                   </div>
                   <Button variant="outline" size="sm" title="Edit category" aria-label={`Edit ${cat.name}`}
                     className="size-9 rounded-lg sm:w-auto" onClick={() => show({ mode: "edit", category: cat })}>
@@ -162,6 +165,23 @@ export function CategoryManagerDialog({ open, onOpenChange, categories }: Catego
                     value={name} placeholder="e.g. Office Supplies" className="h-11 rounded-xl"
                     onChange={e => { setName(e.target.value); setError(""); }} />
                 </div>
+                <fieldset disabled={busy} className="space-y-2">
+                  <legend className="text-sm font-medium">One barcode identifies</legend>
+                  <div className="flex flex-wrap gap-2">
+                    {([null, "pcs", "box"] as const).map(unit => (
+                      <Button key={unit ?? "default"} type="button" size="sm"
+                        variant={labelUnit === unit ? "default" : "outline"}
+                        aria-pressed={labelUnit === unit} onClick={() => setLabelUnit(unit)}>
+                        {unit === null ? "Use product unit" : unit === "pcs" ? "One piece" : "One box"}
+                      </Button>
+                    ))}
+                  </div>
+                  <p className="text-xs text-muted-foreground">
+                    {labelUnit
+                      ? "Saving sets the unit for every product in this category. Counts and existing codes stay the same."
+                      : "Each product keeps its current unit. You can edit units individually."}
+                  </p>
+                </fieldset>
                 <fieldset disabled={busy} className="space-y-2">
                   <legend className="text-sm font-medium">Category color</legend>
                   <div className="flex flex-wrap gap-2">

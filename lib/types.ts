@@ -2,6 +2,7 @@ export type TransactionAction = "IN" | "OUT";
 
 export interface CategoryDTO {
   id: string;
+  labelUnit?: "pcs" | "box" | null;
   code?: number;
   name: string;
   color: string;
@@ -96,7 +97,7 @@ export interface DashboardData {
 
 export type ActionResult<T> =
   | { ok: true; data: T }
-  | { ok: false; error: string; code?: "NOT_FOUND" | "INSUFFICIENT_STOCK" | "DUPLICATE" | "VALIDATION" | "UNKNOWN"; barcode?: string; product?: ProductDTO };
+  | { ok: false; error: string; code?: "NOT_FOUND" | "INSUFFICIENT_STOCK" | "DUPLICATE" | "VALIDATION" | "UNKNOWN" | "LABEL_MISMATCH"; barcode?: string; product?: ProductDTO };
 
 export const CATEGORY_COLOR_MAP: Record<
   string,

@@ -86,9 +86,11 @@ function ProductFormBody({
         !availableOptions.some((o) => o.name === initialProduct.category)
     )
   );
-  const [unitType, setUnitType] = useState(
+  const [productUnit, setUnitType] = useState(
     initialProduct?.unitType ?? "pcs"
   );
+  const categoryUnit = availableOptions.find(option => option.name === category.trim())?.labelUnit;
+  const unitType = categoryUnit ?? productUnit;
   const [unitsPerBox, setUnitsPerBox] = useState(
     String(initialProduct?.unitsPerBox ?? 1)
   );
@@ -183,6 +185,7 @@ function ProductFormBody({
             return (
               <button
                 key={preset.label}
+                disabled={!!categoryUnit && categoryUnit !== preset.unitType}
                 type="button"
                 onClick={() => {
                   setUnitType(preset.unitType);
@@ -204,10 +207,11 @@ function ProductFormBody({
         <div className="grid grid-cols-2 gap-2.5 pt-1">
           <div className="space-y-1">
             <Label htmlFor="prod-unit-type" className="text-xs">
-              Unit Type
+              {categoryUnit ? "Unit set by category" : "Unit Type"}
             </Label>
             <Select
               value={unitType}
+              disabled={!!categoryUnit}
               onValueChange={(value) => setUnitType(value ?? "pcs")}
             >
               <SelectTrigger id="prod-unit-type" className="h-10 w-full rounded-xl bg-background">
@@ -408,8 +412,8 @@ export function ProductFormDialog({
           <DialogDescription>
             {description ??
               (isEditing
-                ? "Scan piece labels to change stock. The category is fixed once labels are issued."
-                : "Opening stock gets one label per piece. Use Labels on the product to print them.")}
+                ? "Scan labels to change stock. The category is fixed once labels are issued."
+                : "Opening stock gets one label per piece or box. Print them from Products.")}
           </DialogDescription>
         </DialogHeader>
 

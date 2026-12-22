@@ -4,7 +4,7 @@ import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight, Eye, Printer } from "lucide-react";
 import { toast } from "sonner";
 import { createPieceLabels, getPieceLabels } from "@/actions/inventory";
-import { formatPieceCode } from "@/lib/piece-codes";
+import { formatPieceCode, labelUnit } from "@/lib/piece-codes";
 import type { ProductDTO } from "@/lib/types";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -72,7 +72,7 @@ export async function printLabels(product: ProductDTO, pieces: Piece[]) {
   }
 }
 
-export function PiecePreview({ piece, sku }: { piece: Piece; sku: string }) {
+export function PiecePreview({ piece, sku, unitType }: { piece: Piece; sku: string; unitType: string }) {
   const svg = useRef<SVGSVGElement>(null);
   useEffect(() => {
     let active = true;
@@ -88,7 +88,7 @@ export function PiecePreview({ piece, sku }: { piece: Piece; sku: string }) {
 
   return (
     <div className="rounded-xl border bg-white px-2 pb-3 text-center text-slate-950">
-      <svg ref={svg} role="img" aria-label={`SKU ${sku}, piece ${piece.barcode}`}
+      <svg ref={svg} role="img" aria-label={`Product code ${sku}, ${labelUnit(unitType)} code ${piece.barcode}`}
         className="peer mx-auto block aspect-[28/9] h-auto w-full empty:hidden" />
       <code className="hidden select-all peer-empty:block">{piece.barcode}</code>
       <p className={piece.inStock ? "text-xs font-semibold text-emerald-700" : "text-xs font-semibold text-slate-600"}>
@@ -113,6 +113,8 @@ export function PieceLabels({ product, compact, canEdit }: {
   const [index, setIndex] = useState(0);
   const list = useRef<HTMLDivElement>(null);
   const request = useRef(0);
+  const unit = labelUnit(product.unitType).toLowerCase();
+  const viewer = unit === "box" ? "View boxes" : "View pieces";
 
   async function load(nextFilter: Filter, nextCursors = [""], position = 0) {
     const id = ++request.current;
@@ -147,7 +149,7 @@ export function PieceLabels({ product, compact, canEdit }: {
       setIndex(0);
       setCursors([""]);
       setCount("1");
-      toast.success("Labels ready. Scan each piece in when received.");
+      toast.success(`Labels ready. Scan each ${unit} in when received.`);
     } catch {
       toast.error("Could not confirm label creation. Check All before trying again.");
     } finally {
@@ -207,9 +209,9 @@ export function PieceLabels({ product, compact, canEdit }: {
   return (
     <>
       <Button variant={compact ? "ghost" : "outline"} size={compact ? "icon" : "sm"}
-        title="View pieces" aria-label={`View pieces for ${product.name}`}
+        title={viewer} aria-label={`${viewer} for ${product.name}`}
         className="h-9 rounded-xl" onClick={() => { setOpen(true); void load("all"); }}>
-        <Eye />{!compact && "View pieces"}
+        <Eye />{!compact && viewer}
       </Button>
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="max-h-[90dvh] gap-4 overflow-y-auto sm:max-w-lg">
@@ -230,7 +232,10 @@ export function PieceLabels({ product, compact, canEdit }: {
           {batch && <strong>New labels ({visible.length})</strong>}
           {!busy && current && (
             <div className="space-y-2">
-              <PiecePreview key={current.barcode} piece={current} sku={product.barcode} />
+              <PiecePreview key={current.barcode} piece={current} sku={product.barcode} unitType={product.unitType} />
+              <p className="text-xs text-muted-foreground">
+                The product code is above the bars. The number below identifies this {unit}.
+              </p>
               <div className="flex items-center justify-between gap-1">
                 <Button size="sm" variant="outline" disabled={!offset && !index}
                   onClick={() => index ? setIndex(index - 1) : previousPage()}>

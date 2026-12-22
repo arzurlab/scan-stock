@@ -475,10 +475,6 @@ export type StockTransactionUncheckedUpdateManyWithoutProductNestedInput = {
   deleteMany?: Prisma.StockTransactionScalarWhereInput | Prisma.StockTransactionScalarWhereInput[]
 }
 
-export type NullableStringFieldUpdateOperationsInput = {
-  set?: string | null
-}
-
 export type EnumTransactionTypeFieldUpdateOperationsInput = {
   set?: $Enums.TransactionType
 }

@@ -19,6 +19,7 @@ import {
 } from "@/lib/types";
 
 const categorySchema = z.object({
+  labelUnit: z.enum(["pcs", "box"]).nullable().optional(),
   name: z.string().trim().min(1, "Category name is required").max(80, "Name is too long"),
   color: z
     .enum(["slate", "emerald", "sky", "violet", "amber", "rose"])
@@ -56,6 +57,8 @@ const productSchema = z.object({
 });
 
 const scanSchema = z.object({
+  // Keep the existing camera field compatible with labels printed with a name.
+  printedSku: z.string().trim().min(1).max(160).optional(),
   barcode: z.string().trim().min(1).max(128),
   type: z.enum(["IN", "OUT"]),
   quantity: z.literal(1).optional(),
@@ -274,6 +277,7 @@ export async function getCategories(): Promise<CategoryDTO[]> {
   }
 
   return categories.map((c) => ({
+    labelUnit: c.labelUnit === "pcs" || c.labelUnit === "box" ? c.labelUnit : null,
     id: c.id,
     code: c.code,
     name: c.name,
@@ -301,6 +305,7 @@ export async function createCategory(
     const created = await prisma.category.create({
       data: {
         name: parsed.data.name,
+        labelUnit: parsed.data.labelUnit,
         color: parsed.data.color,
       },
     });
@@ -309,6 +314,7 @@ export async function createCategory(
       ok: true,
       data: {
         id: created.id,
+        labelUnit: parsed.data.labelUnit,
         code: created.code,
         name: created.name,
         color: created.color,
@@ -351,10 +357,13 @@ export async function updateCategory(
         where: { id, name: previousName },
         data: parsed.data,
       });
-      if (category.name !== previousName) {
+      if (category.name !== previousName || parsed.data.labelUnit) {
         await tx.product.updateMany({
           where: { category: previousName },
-          data: { category: category.name },
+          data: {
+            category: category.name,
+            ...(parsed.data.labelUnit && { unitType: parsed.data.labelUnit }),
+          },
         });
       }
     });
@@ -450,10 +459,11 @@ async function ensureProductCategory(tx: Prisma.TransactionClient, name: string)
     update: {},
     create: { name, color: "slate" },
   });
-  const locked = await tx.$queryRaw<{ id: string }[]>`
-    SELECT id FROM "Category" WHERE id = ${category.id} AND name = ${name} FOR KEY SHARE
+  const locked = await tx.$queryRaw<{ labelUnit: string | null }[]>`
+    SELECT "labelUnit" FROM "Category" WHERE id = ${category.id} AND name = ${name} FOR SHARE
   `;
   if (!locked.length) throw new Error("CATEGORY_CHANGED");
+  return locked[0].labelUnit;
 }
 
 export async function createProduct(
@@ -475,14 +485,14 @@ export async function createProduct(
 
   try {
     const product = await prisma.$transaction(async (tx) => {
-      await ensureProductCategory(tx, data.category);
+      const labelUnit = await ensureProductCategory(tx, data.category);
 
       const created = await tx.product.create({
         data: {
           barcode: data.barcode || `SKU-${crypto.randomUUID().slice(0, 12)}`,
           name: data.name,
           category: data.category,
-          unitType: data.unitType,
+          unitType: labelUnit ?? data.unitType,
           unitsPerBox: data.unitsPerBox,
           quantity: data.quantity,
           lowStockThreshold: data.lowStockThreshold,
@@ -550,7 +560,7 @@ export async function updateProduct(
       }
       if (existing.quantity !== data.quantity) throw new Error("STOCK_CHANGED");
 
-      await ensureProductCategory(tx, data.category);
+      const labelUnit = await ensureProductCategory(tx, data.category);
 
       const product = await tx.product.update({
         where: { id, category: existing.category, lastSerial: existing.lastSerial },
@@ -558,7 +568,7 @@ export async function updateProduct(
           barcode: data.barcode || existing.barcode,
           name: data.name,
           category: data.category,
-          unitType: data.unitType,
+          unitType: labelUnit ?? data.unitType,
           unitsPerBox: data.unitsPerBox,
           lowStockThreshold: data.lowStockThreshold,
           unitPrice: new Prisma.Decimal(data.unitPrice.toFixed(2)),
@@ -637,6 +647,7 @@ export async function createPieceLabels(productId: string, count: number): Promi
 
 export async function scanAdjustStock(rawInput: {
   barcode: string;
+  printedSku?: string;
   type: TransactionAction;
   quantity?: number;
   unitMode?: "unit" | "box";
@@ -648,10 +659,13 @@ export async function scanAdjustStock(rawInput: {
   if (!parsed.success) {
     return { ok: false, code: "VALIDATION", error: "Scan one SKU or piece label at a time." };
   }
-  const { barcode, type, note } = parsed.data;
+  const { barcode, type, note, printedSku } = parsed.data;
   try {
     const result = await prisma.$transaction(async tx => {
-      const move = await scanPieceOrSku(tx, barcode, type, note);
+      const move = await scanPieceOrSku(tx, barcode, type, note, printedSku);
+      if (!move.ok && move.code === "DUPLICATE") {
+        return { ...move, product: serializeProduct(move.product) };
+      }
       if (!move.ok) return move;
       const { product, transaction } = move;
       return { ok: true, data: {
