@@ -108,29 +108,39 @@ export function HistoryTable({ initialTransactions, categoryColors, nextPage }: 
             ))}
           </div>
 
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-[1fr_1fr_auto] lg:flex lg:shrink-0 lg:items-center">
-            <Input
-              type="date"
-              value={fromDate}
-              onChange={(e) => setFromDate(e.target.value)}
-              aria-label="Filter from date"
-              className="h-10 rounded-xl lg:w-38"
-            />
-            <Input
-              type="date"
-              value={toDate}
-              onChange={(e) => setToDate(e.target.value)}
-              aria-label="Filter to date"
-              className="h-10 rounded-xl lg:w-38"
-            />
-            <div className="col-span-2 flex gap-2 sm:col-span-1">
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] lg:flex lg:shrink-0 lg:items-center">
+            <label className="flex min-w-0 items-center gap-2 lg:block">
+              <span className="w-10 shrink-0 text-xs font-medium text-muted-foreground sm:hidden">
+                From
+              </span>
+              <Input
+                type="date"
+                value={fromDate}
+                onChange={(e) => setFromDate(e.target.value)}
+                aria-label="Filter from date"
+                className="h-10 w-full min-w-0 rounded-xl lg:w-38"
+              />
+            </label>
+            <label className="flex min-w-0 items-center gap-2 lg:block">
+              <span className="w-10 shrink-0 text-xs font-medium text-muted-foreground sm:hidden">
+                To
+              </span>
+              <Input
+                type="date"
+                value={toDate}
+                onChange={(e) => setToDate(e.target.value)}
+                aria-label="Filter to date"
+                className="h-10 w-full min-w-0 rounded-xl lg:w-38"
+              />
+            </label>
+            <div className="flex gap-2">
               <Button
                 type="button"
-                variant="ghost"
+                variant="outline"
                 size="sm"
                 disabled={!hasFilters}
                 onClick={clearFilters}
-                className="h-10 w-16 shrink-0 rounded-xl disabled:opacity-35"
+                className="h-10 flex-1 shrink-0 rounded-xl px-4 disabled:opacity-45 sm:w-16 sm:flex-none sm:px-3 lg:border-transparent lg:bg-transparent lg:shadow-none lg:hover:bg-muted"
               >
                 Clear
               </Button>

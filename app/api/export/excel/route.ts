@@ -174,14 +174,14 @@ interface MonthProductStats {
 }
 
 export async function GET(request: NextRequest) {
-  try {
-    const session = await auth.api.getSession({
-      headers: request.headers,
-    });
-    if (!session) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
+  const session = await auth.api.getSession({
+    headers: request.headers,
+  });
+  if (!session) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
 
+  try {
     const { searchParams } = request.nextUrl;
     const now = new Date();
     const yearParam = parseInt(searchParams.get("year") ?? "", 10);

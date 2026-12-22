@@ -147,4 +147,13 @@
     @apply font-sans;
     -webkit-tap-highlight-color: transparent;
   }
+  input[type="date"] {
+    -webkit-appearance: none;
+    appearance: none;
+    min-width: 0;
+  }
+  input[type="date"]::-webkit-date-and-time-value {
+    text-align: left;
+    min-height: 1.5em;
+  }
 }
