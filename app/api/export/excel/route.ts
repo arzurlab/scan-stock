@@ -539,87 +539,58 @@ export async function GET(request: NextRequest) {
         mr += 2;
       }
 
-      // Part 2: Stock Movement Log for this month
-      ws.mergeCells(mr, 1, mr, 10);
-      const p2 = ws.getCell(mr, 1);
-      p2.value = `PART 2: ${longName} ${year} — STOCK MOVEMENT LOG (${monthTxs.length} Transactions)`;
-      p2.font = { bold: true, size: 10, color: { argb: NAVY } };
-      p2.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFE8EEF5" } };
-      p2.alignment = { vertical: "middle", indent: 1 };
-      ws.getRow(mr).height = 21;
-      mr++;
+      // Keep each direction chronological and calculate its totals independently.
+      for (const action of ["IN", "OUT"] as const) {
+        const incoming = action === "IN";
+        const movements = monthTxs.filter(tx => tx.type === action);
+        const color = incoming ? "FF047857" : "FFBE123C";
+        const count = movements.length;
+        styleBannerRow(
+          ws, mr++, 11,
+          `PART 2${incoming ? "A" : "B"} · ${longName} ${year} · STOCK ${action} (${count} ${count === 1 ? "transaction" : "transactions"})`,
+          color, 11, 24
+        );
+        const header = ws.getRow(mr++);
+        header.values = [
+          "Date / Time", "Barcode / SKU", "Product Name", "Category", "Action",
+          incoming ? "Qty In" : "Qty Out", "New Stock", "Unit Price\n(USD)",
+          "Total Value\n(USD)", "Note / Remarks", "Recorded by",
+        ];
+        styleTableHeader(header, STEEL);
 
-      const logHdr = ws.getRow(mr);
-      logHdr.values = [
-        "Date / Time",
-        "Barcode / SKU",
-        "Product Name",
-        "Category",
-        "Action",
-        "Qty In",
-        "Qty Out",
-        "Unit Price\n(USD)",
-        "Total Value\n(USD)",
-        "Note / Remarks",
-      ];
-      styleTableHeader(logHdr, STEEL);
-      mr++;
-
-      if (monthTxs.length === 0) {
-        ws.mergeCells(mr, 1, mr, 10);
-        const empty = ws.getCell(mr, 1);
-        empty.value = `No stock movements recorded in ${shortName} ${year}.`;
-        empty.font = { italic: true, color: { argb: "FF64748B" } };
-        empty.alignment = { horizontal: "center", vertical: "middle" };
-        empty.border = THIN_BORDER;
-        ws.getRow(mr).height = 24;
-      } else {
-        const logStart = mr;
-        monthTxs.forEach((tx, tIdx) => {
-          const unitPrice = Number(tx.product.unitPrice);
-          const qIn = tx.quantityChanged > 0 ? tx.quantityChanged : 0;
-          const qOut = tx.quantityChanged < 0 ? Math.abs(tx.quantityChanged) : 0;
+        const start = mr;
+        movements.forEach((tx, index) => {
+          const price = Number(tx.product.unitPrice);
+          const quantity = Math.abs(tx.quantityChanged);
           const row = ws.getRow(mr);
           row.values = [
-            tx.createdAt,
-            tx.pieceBarcode ?? tx.product.barcode,
-            tx.product.name,
-            tx.product.category,
-            tx.type,
-            qIn,
-            qOut,
-            unitPrice,
-            { formula: `(F${mr}+G${mr})*H${mr}` },
-            tx.note ?? "",
+            tx.createdAt, tx.pieceBarcode ?? tx.product.barcode, tx.product.name,
+            tx.product.category, tx.type, quantity, tx.resultingStock, price,
+            { formula: `F${mr}*H${mr}`, result: quantity * price },
+            tx.note ?? "", tx.recordedByName ?? "Not recorded",
           ];
-          applyZebraAndBorders(row, tIdx);
+          applyZebraAndBorders(row, index);
           row.getCell(1).numFmt = "yyyy-mm-dd hh:mm";
-          [6, 7].forEach((c) => (row.getCell(c).numFmt = "#,##0"));
-          [8, 9].forEach((c) => (row.getCell(c).numFmt = "$#,##0.00"));
-          row.getCell(5).font = {
-            bold: true,
-            color: { argb: tx.type === "IN" ? "FF15803D" : "FFB91C1C" },
-          };
+          row.getCell(5).font = { bold: true, color: { argb: color } };
+          [6, 7].forEach(c => (row.getCell(c).numFmt = "#,##0"));
+          [8, 9].forEach(c => (row.getCell(c).numFmt = "$#,##0.00"));
           mr++;
         });
-        const logEnd = mr - 1;
-        const logTot = ws.getRow(mr);
-        logTot.values = [
-          `${shortName.toUpperCase()} LOG TOTAL`,
-          "",
-          "",
-          "",
-          "",
-          { formula: `SUM(F${logStart}:F${logEnd})` },
-          { formula: `SUM(G${logStart}:G${logEnd})` },
-          "",
-          { formula: `SUM(I${logStart}:I${logEnd})` },
-          "",
+
+        const sum = (col: string, result: number) => count
+          ? { formula: `SUM(${col}${start}:${col}${mr - 1})`, result }
+          : 0;
+        const total = ws.getRow(mr);
+        total.values = [
+          `${shortName.toUpperCase()} STOCK ${action} TOTAL`, "", "", "", "",
+          sum("F", incoming ? totalInQty : totalOutQty), "", "",
+          sum("I", incoming ? stockInVal : stockOutVal), "", "",
         ];
         ws.mergeCells(mr, 1, mr, 5);
-        styleSubtotalRow(logTot, GRAND_FILL);
-        [6, 7].forEach((c) => (logTot.getCell(c).numFmt = "#,##0"));
-        logTot.getCell(9).numFmt = "$#,##0.00";
+        styleSubtotalRow(total, incoming ? "FFDCFCE7" : "FFFFE4E6");
+        total.getCell(6).numFmt = "#,##0";
+        total.getCell(9).numFmt = "$#,##0.00";
+        mr += 2;
       }
 
       autoFitColumns(ws, 11, 30);

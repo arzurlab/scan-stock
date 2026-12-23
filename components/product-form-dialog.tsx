@@ -40,6 +40,7 @@ const PACK_PRESETS = [
 ] as const;
 
 interface ProductFormDialogProps {
+  canAddStock?: boolean;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   initialProduct?: ProductDTO | null;
@@ -52,6 +53,7 @@ interface ProductFormDialogProps {
 }
 
 interface ProductFormBodyProps {
+  canAddStock: boolean;
   initialProduct?: ProductDTO | null;
   categories?: CategoryDTO[];
   prefillBarcode: string;
@@ -61,6 +63,7 @@ interface ProductFormBodyProps {
 }
 
 function ProductFormBody({
+  canAddStock,
   initialProduct,
   categories,
   prefillBarcode,
@@ -97,6 +100,10 @@ function ProductFormBody({
   const [quantity, setQuantity] = useState(
     String(initialProduct?.quantity ?? defaultQuantity)
   );
+  const [addition, setAddition] = useState("");
+  const adding = isEditing && canAddStock;
+  const addQuantity = adding ? Number(addition) : 0;
+  const resultingQuantity = Number(quantity) + addQuantity;
   const [lowStockThreshold, setLowStockThreshold] = useState(
     String(initialProduct?.lowStockThreshold ?? 5)
   );
@@ -123,7 +130,7 @@ function ProductFormBody({
     try {
       const result =
         isEditing && initialProduct
-          ? await updateProduct(initialProduct.id, payload)
+          ? await updateProduct(initialProduct.id, { ...payload, addQuantity })
           : await createProduct(payload);
 
       if (!result.ok) {
@@ -132,7 +139,9 @@ function ProductFormBody({
       }
 
       toast.success(
-        isEditing
+        addQuantity > 0
+          ? `Added ${addQuantity} to ${result.data.name}. Now in stock: ${result.data.quantity}.`
+          : isEditing
           ? `Updated "${result.data.name}"`
           : `Added "${result.data.name}" (${result.data.quantity} in stock)`
       );
@@ -314,16 +323,20 @@ function ProductFormBody({
 
       <div className="grid grid-cols-3 gap-3">
         <div className="space-y-1.5">
-          <Label htmlFor="prod-qty">Quantity ({unitType})</Label>
+          <Label htmlFor="prod-qty">{adding ? "Add stock" : `Quantity (${unitType})`}</Label>
           <Input
             id="prod-qty"
-            readOnly={isEditing}
+            readOnly={isEditing && !canAddStock}
             type="number"
             min={0}
+            max={adding ? Math.max(0, 1_000_000 - Number(quantity)) : undefined}
             step={1}
-            value={quantity}
-            onChange={(e) => setQuantity(e.target.value)}
-            required
+            inputMode="numeric"
+            placeholder={adding ? "0" : undefined}
+            value={adding ? addition : quantity}
+            onChange={(e) => adding ? setAddition(e.target.value) : setQuantity(e.target.value)}
+            required={!adding}
+            aria-describedby={adding ? "stock-preview" : undefined}
             className="h-11 rounded-xl"
           />
         </div>
@@ -355,12 +368,21 @@ function ProductFormBody({
         </div>
       </div>
 
+      {adding && (
+        <div id="stock-preview" aria-live="polite" className="rounded-xl bg-muted/60 px-3 py-2 text-sm tabular-nums">
+          In stock <strong>{quantity} {unitType}</strong>
+          {addQuantity > 0 && Number.isInteger(addQuantity) && (
+            <span className="ml-2">→ After saving <strong>{resultingQuantity} {unitType}</strong></span>
+          )}
+        </div>
+      )}
+
       {Number(unitsPerBox) > 1 && (
         <p className="text-xs text-muted-foreground tabular-nums">
           Pack summary:{" "}
           <span className="font-semibold text-foreground">
             {formatStockBreakdown(
-              Math.max(0, Number(quantity) || 0),
+              Math.max(0, resultingQuantity || 0),
               unitType,
               Math.max(1, Number(unitsPerBox) || 1)
             )}
@@ -389,6 +411,7 @@ function ProductFormBody({
 }
 
 export function ProductFormDialog({
+  canAddStock = false,
   open,
   onOpenChange,
   initialProduct,
@@ -412,13 +435,16 @@ export function ProductFormDialog({
           <DialogDescription>
             {description ??
               (isEditing
-                ? "Scan labels to change stock. The category is fixed once labels are issued."
+                ? canAddStock
+                  ? "Enter only the units you’re adding. Saving creates a label for each new unit. Use Stock Out to remove units."
+                  : "Scan labels to change stock. The category is fixed once labels are issued."
                 : "Opening stock gets one label per piece or box. Print them from Products.")}
           </DialogDescription>
         </DialogHeader>
 
         {open && (
           <ProductFormBody
+            canAddStock={canAddStock}
             key={formKey}
             initialProduct={initialProduct}
             categories={categories}

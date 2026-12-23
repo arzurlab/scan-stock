@@ -1,10 +1,16 @@
 import type { Prisma } from "@/generated/prisma/client";
+import type { StockReview } from "./types";
 import { labelUnit, parsePieceCode, piecePrefix } from "./piece-codes";
 
-export async function issuePieces(tx: Prisma.TransactionClient, productId: string, count: number, inStock: boolean) {
+type Recorder = { recordedById: string; recordedByName: string };
+
+export async function issuePieces(
+  tx: Prisma.TransactionClient, productId: string, count: number, inStock: boolean,
+  expected?: StockReview["product"] & { lastSerial: number }
+) {
   // Incrementing the counter locks the product until this batch commits.
   const product = await tx.product.update({
-    where: { id: productId },
+    where: { ...expected, id: productId },
     data: { lastSerial: { increment: count } },
   });
   const category = await tx.category.findUniqueOrThrow({ where: { name: product.category } });
@@ -23,9 +29,10 @@ function normalizeName(text: string) {
   return text.normalize("NFC").trim().replace(/\s+/g, " ").toLowerCase();
 }
 
-export async function movePiece(
-  tx: Prisma.TransactionClient, barcode: string, type: "IN" | "OUT", note?: string, printedText?: string
+async function movePiece(
+  tx: Prisma.TransactionClient, confirmation: StockReview, recorder: Recorder, note?: string, printedText?: string
 ) {
+  const { barcode, type } = confirmation;
   const incoming = type === "IN";
   // The serial identifies the unit even if several products share a name.
   const piece = await tx.stockPiece.findUnique({
@@ -34,6 +41,11 @@ export async function movePiece(
   });
   if (!piece) return { ok: false, code: "NOT_FOUND", error: "Unknown piece or box label. For a new arrival, scan the product SKU in Stock In." } as const;
   const { product } = piece;
+  if (confirmation.lastSerial !== undefined ||
+      confirmation.product.id !== product.id || confirmation.product.name !== product.name ||
+      confirmation.product.barcode !== product.barcode || confirmation.product.unitType !== product.unitType) {
+    return { ok: false, code: "VALIDATION", error: "Scan again to confirm the current product." } as const;
+  }
   if (printedText !== undefined && printedText !== product.barcode &&
       normalizeName(printedText) !== normalizeName(product.name)) {
     return {
@@ -45,7 +57,7 @@ export async function movePiece(
   const changed = await tx.stockPiece.updateMany({
     where: {
       barcode, productId: piece.productId, inStock: !incoming,
-      ...(printedText !== undefined && { product: { barcode: product.barcode, name: product.name } }),
+      product: { barcode: product.barcode, name: product.name, unitType: product.unitType },
     },
     data: { inStock: incoming },
   });
@@ -55,31 +67,28 @@ export async function movePiece(
       error: `${labelUnit(product.unitType)} already ${incoming ? "in" : "out of"} stock.`,
     } as const;
   }
-  return recordMovement(tx, piece.productId, barcode, type, note);
+  return recordMovement(tx, piece.productId, barcode, type, recorder, note);
 }
 
 export async function scanPieceOrSku(
-  tx: Prisma.TransactionClient, code: string, type: "IN" | "OUT", note?: string, printedText?: string
+  tx: Prisma.TransactionClient, confirmation: StockReview, recorder: Recorder, note?: string, printedText?: string
 ) {
-  const label = parsePieceCode(code);
-  if (label) {
-    const result = await movePiece(tx, label.barcode, type, note, printedText);
+  const { barcode, type, product: sku, lastSerial } = confirmation;
+  if (parsePieceCode(barcode)) {
+    const result = await movePiece(tx, confirmation, recorder, note, printedText);
     return { ...result, generated: false };
   }
-  if (printedText !== undefined || type === "OUT") {
-    return { ok: false, code: "VALIDATION", error: "Stock Out requires the 18-digit piece or box code below the bars." } as const;
+  if (printedText !== undefined || type !== "IN" || sku.barcode !== barcode || lastSerial === undefined) {
+    return { ok: false, code: "VALIDATION", error: "Scan the product SKU again to receive a new unit." } as const;
   }
-  const sku = await tx.product.findUnique({ where: { barcode: code }, select: { id: true } });
-  if (!sku) {
-    return { ok: false, code: "NOT_FOUND", error: "Unknown SKU. Register the product in Products first." } as const;
-  }
-  const { first } = await issuePieces(tx, sku.id, 1, true);
-  const result = await recordMovement(tx, sku.id, first, "IN", note);
+  // Match the reviewed product and serial counter in the same update that allocates the label.
+  const { first } = await issuePieces(tx, sku.id, 1, true, { ...sku, lastSerial });
+  const result = await recordMovement(tx, sku.id, first, "IN", recorder, note);
   return { ...result, generated: true };
 }
 
 async function recordMovement(
-  tx: Prisma.TransactionClient, productId: string, barcode: string, type: "IN" | "OUT", note?: string
+  tx: Prisma.TransactionClient, productId: string, barcode: string, type: "IN" | "OUT", recorder: Recorder, note?: string
 ) {
   const delta = type === "IN" ? 1 : -1;
   const product = await tx.product.update({
@@ -88,6 +97,7 @@ async function recordMovement(
   });
   const transaction = await tx.stockTransaction.create({
     data: {
+      ...recorder,
       productId: product.id, pieceBarcode: barcode, type,
       quantityChanged: delta, resultingStock: product.quantity, note: note?.trim() || null,
     },

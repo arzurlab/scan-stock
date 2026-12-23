@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { issuePieces, scanPieceOrSku } from "@/lib/stock-pieces";
+import { labelUnit, parsePieceCode } from "@/lib/piece-codes";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { emitInventoryChange } from "@/lib/inventory-events";
@@ -13,7 +14,9 @@ import {
   type ActionResult,
   type CategoryDTO,
   type DashboardData,
+  type DashboardCategory,
   type ProductDTO,
+  type StockReview,
   type TransactionAction,
   type TransactionDTO,
 } from "@/lib/types";
@@ -56,8 +59,19 @@ const productSchema = z.object({
     .max(10_000_000),
 });
 
+const productEditSchema = productSchema.extend({
+  addQuantity: z.number().int().min(0).max(1_000_000).default(0),
+});
+
 const scanSchema = z.object({
-  // Keep the existing camera field compatible with labels printed with a name.
+  confirmation: z.object({
+    barcode: z.string().min(1).max(128),
+    type: z.enum(["IN", "OUT"]),
+    lastSerial: z.number().int().nonnegative().optional(),
+    product: z.object({
+      id: z.string(), name: z.string(), barcode: z.string(), unitType: z.string(),
+    }),
+  }),
   printedSku: z.string().trim().min(1).max(160).optional(),
   barcode: z.string().trim().min(1).max(128),
   type: z.enum(["IN", "OUT"]),
@@ -99,6 +113,7 @@ function serializeProduct(p: {
 }
 
 function serializeTransaction(t: {
+  recordedByName: string | null;
   id: string;
   productId: string;
   type: TransactionType;
@@ -111,6 +126,7 @@ function serializeTransaction(t: {
 }): TransactionDTO {
   return {
     id: t.id,
+    recordedByName: t.recordedByName,
     productId: t.productId,
     productName: t.product.name,
     barcode: t.pieceBarcode ?? t.product.barcode,
@@ -137,10 +153,19 @@ function isUniqueConstraintError(error: unknown): boolean {
   );
 }
 
-async function checkEditorAccess(): Promise<ActionResult<never> | null> {
+async function checkEditorAccess(): Promise<ActionResult<{
+  canAddStock: boolean;
+  recorder: { recordedById: string; recordedByName: string };
+}>> {
   try {
-    await requireEditorSession();
-    return null;
+    const { session: { user }, role } = await requireEditorSession();
+    return {
+      ok: true,
+      data: {
+        canAddStock: role === "OWNER",
+        recorder: { recordedById: user.id, recordedByName: user.name.trim() || user.id },
+      },
+    };
   } catch (error) {
     if (error instanceof Error && error.message === "FORBIDDEN_EDITOR") {
       return {
@@ -200,6 +225,7 @@ export async function getDashboardData(): Promise<DashboardData> {
   const agg = new Map<
     string,
     {
+      products: DashboardCategory["products"];
       productCount: number;
       totalUnits: number;
       totalIndividualUnits: number;
@@ -217,6 +243,7 @@ export async function getDashboardData(): Promise<DashboardData> {
       ? Math.max(0, targetPar - p.quantity) * unitPrice
       : 0;
     const entry = agg.get(p.category) ?? {
+      products: [],
       productCount: 0,
       totalUnits: 0,
       totalIndividualUnits: 0,
@@ -224,20 +251,27 @@ export async function getDashboardData(): Promise<DashboardData> {
       lowStockCount: 0,
       reorderCost: 0,
     };
+    const individualUnits = p.quantity * Math.max(1, p.unitsPerBox);
+    const stockValue = p.quantity * unitPrice;
+    entry.products.push({
+      id: p.id, name: p.name, barcode: p.barcode, quantity: p.quantity,
+      individualUnits, stockValue, needsReorder: isLow, reorderCost,
+    });
     entry.productCount += 1;
     entry.totalUnits += p.quantity;
-    entry.totalIndividualUnits += p.quantity * Math.max(1, p.unitsPerBox);
-    entry.totalValue += p.quantity * unitPrice;
+    entry.totalIndividualUnits += individualUnits;
+    entry.totalValue += stockValue;
     entry.lowStockCount += isLow ? 1 : 0;
     entry.reorderCost += reorderCost;
     agg.set(p.category, entry);
   }
 
-  const categoryBreakdown: CategoryDTO[] = Array.from(agg.entries())
+  const categoryBreakdown: DashboardCategory[] = Array.from(agg.entries())
     .map(([name, stats]) => ({
       id: idByName.get(name) ?? name,
       name,
       color: colorByName.get(name) ?? "slate",
+      products: stats.products,
       productCount: stats.productCount,
       totalUnits: stats.totalUnits,
       totalIndividualUnits: stats.totalIndividualUnits,
@@ -290,8 +324,8 @@ export async function getCategories(): Promise<CategoryDTO[]> {
 export async function createCategory(
   rawInput: z.input<typeof categorySchema>
 ): Promise<ActionResult<CategoryDTO>> {
-  const denied = await checkEditorAccess();
-  if (denied) return denied;
+  const editor = await checkEditorAccess();
+  if (!editor.ok) return editor;
   const parsed = categorySchema.safeParse(rawInput);
   if (!parsed.success) {
     return {
@@ -340,8 +374,8 @@ export async function updateCategory(
   previousName: string,
   rawInput: z.input<typeof categorySchema>
 ): Promise<ActionResult<{ id: string }>> {
-  const denied = await checkEditorAccess();
-  if (denied) return denied;
+  const editor = await checkEditorAccess();
+  if (!editor.ok) return editor;
   if (typeof id !== "string" || !id || typeof previousName !== "string" || !previousName) {
     return { ok: false, code: "VALIDATION", error: "Select an existing category." };
   }
@@ -382,8 +416,8 @@ export async function updateCategory(
 }
 
 export async function deleteCategory(id: string, name: string): Promise<ActionResult<{ id: string }>> {
-  const denied = await checkEditorAccess();
-  if (denied) return denied;
+  const editor = await checkEditorAccess();
+  if (!editor.ok) return editor;
   if (typeof id !== "string" || !id || typeof name !== "string" || !name) {
     return { ok: false, code: "VALIDATION", error: "Select an existing category." };
   }
@@ -470,8 +504,8 @@ export async function createProduct(
   rawInput: z.input<typeof productSchema>,
   options?: { logInitialStock?: boolean; note?: string }
 ): Promise<ActionResult<ProductDTO>> {
-  const denied = await checkEditorAccess();
-  if (denied) return denied;
+  const editor = await checkEditorAccess();
+  if (!editor.ok) return editor;
   const parsed = productSchema.safeParse(rawInput);
   if (!parsed.success) {
     return {
@@ -505,6 +539,7 @@ export async function createProduct(
       if ((options?.logInitialStock ?? true) && data.quantity > 0) {
         await tx.stockTransaction.create({
           data: {
+            ...editor.data.recorder,
             productId: created.id,
             type: "IN",
             quantityChanged: data.quantity,
@@ -534,11 +569,11 @@ export async function createProduct(
 
 export async function updateProduct(
   id: string,
-  rawInput: z.input<typeof productSchema>
+  rawInput: z.input<typeof productEditSchema>
 ): Promise<ActionResult<ProductDTO>> {
-  const denied = await checkEditorAccess();
-  if (denied) return denied;
-  const parsed = productSchema.safeParse(rawInput);
+  const editor = await checkEditorAccess();
+  if (!editor.ok) return editor;
+  const parsed = productEditSchema.safeParse(rawInput);
   if (!parsed.success) {
     return {
       ok: false,
@@ -548,6 +583,13 @@ export async function updateProduct(
   }
 
   const data = parsed.data;
+  const { addQuantity } = data;
+  if (addQuantity > 0 && !editor.data.canAddStock) {
+    return { ok: false, code: "VALIDATION", error: "Only owners can add stock when editing a product." };
+  }
+  if (data.quantity + addQuantity > 1_000_000) {
+    return { ok: false, code: "VALIDATION", error: "Stock cannot exceed 1,000,000 units." };
+  }
 
   try {
     const updated = await prisma.$transaction(async (tx) => {
@@ -563,8 +605,9 @@ export async function updateProduct(
       const labelUnit = await ensureProductCategory(tx, data.category);
 
       const product = await tx.product.update({
-        where: { id, category: existing.category, lastSerial: existing.lastSerial },
+        where: { id, category: existing.category, lastSerial: existing.lastSerial, quantity: data.quantity },
         data: {
+          ...(addQuantity > 0 && { quantity: { increment: addQuantity } }),
           barcode: data.barcode || existing.barcode,
           name: data.name,
           category: data.category,
@@ -575,14 +618,27 @@ export async function updateProduct(
         },
       });
 
-      return product;
+      if (!addQuantity) return product;
+      await issuePieces(tx, product.id, addQuantity, true);
+      await tx.stockTransaction.create({
+        data: {
+          ...editor.data.recorder,
+          productId: product.id,
+          type: "IN",
+          quantityChanged: addQuantity,
+          resultingStock: product.quantity,
+          note: "Stock added in Edit Product",
+        },
+      });
+      return { ...product, lastSerial: product.lastSerial + addQuantity };
     });
 
     revalidateInventoryViews();
     return { ok: true, data: serializeProduct(updated) };
   } catch (error) {
-    if (error instanceof Error && error.message === "STOCK_CHANGED") {
-      return { ok: false, error: "Use piece scans to change stock. Reopen the product if it was scanned during editing." };
+    if ((error instanceof Error && error.message === "STOCK_CHANGED") ||
+        (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2025")) {
+      return { ok: false, error: "Stock or labels changed. Reopen the product and check the quantity before saving." };
     }
     if (error instanceof Error && error.message === "LABEL_CATEGORY") {
       return { ok: false, error: "The category is encoded on issued labels and cannot be changed." };
@@ -603,8 +659,8 @@ export async function updateProduct(
 }
 
 export async function deleteProduct(id: string): Promise<ActionResult<{ id: string }>> {
-  const denied = await checkEditorAccess();
-  if (denied) return denied;
+  const editor = await checkEditorAccess();
+  if (!editor.ok) return editor;
   try {
     await prisma.product.delete({ where: { id } });
     revalidateInventoryViews();
@@ -635,8 +691,8 @@ export async function getPieceLabels(productId: string, after = "", filter: "all
 }
 
 export async function createPieceLabels(productId: string, count: number): Promise<ActionResult<{ first: string; count: number }>> {
-  const denied = await checkEditorAccess();
-  if (denied) return denied;
+  const editor = await checkEditorAccess();
+  if (!editor.ok) return editor;
   if (!Number.isInteger(count) || count < 1 || count > 100) {
     return { ok: false, error: "Choose between 1 and 100 labels." };
   }
@@ -645,7 +701,39 @@ export async function createPieceLabels(productId: string, count: number): Promi
   return { ok: true, data };
 }
 
+export async function previewStock(code: string, type: TransactionAction): Promise<ActionResult<StockReview>> {
+  const editor = await checkEditorAccess();
+  if (!editor.ok) return editor;
+  const input = scanSchema.pick({ barcode: true, type: true }).safeParse({ barcode: code, type });
+  if (!input.success) return { ok: false, code: "VALIDATION", error: "Scan one barcode at a time." };
+  const { barcode } = input.data;
+  const label = parsePieceCode(barcode);
+  const fields = { id: true, name: true, barcode: true, unitType: true } as const;
+  if (!label) {
+    if (type === "OUT") return { ok: false, code: "VALIDATION", error: "Scan the 18-digit piece or box barcode." };
+    const sku = await prisma.product.findUnique({ where: { barcode }, select: { ...fields, lastSerial: true } });
+    if (!sku) return { ok: false, code: "NOT_FOUND", error: "Unknown SKU. Register the product first." };
+    const { lastSerial, ...product } = sku;
+    return { ok: true, data: { type, barcode, product, lastSerial } };
+  }
+  const piece = await prisma.stockPiece.findUnique({
+    where: { barcode: label.barcode },
+    select: {
+      inStock: true,
+      product: { select: { ...fields, quantity: true } },
+    },
+  });
+  if (!piece) return { ok: false, code: "NOT_FOUND", error: "Unknown piece or box label." };
+  const { quantity, ...product } = piece.product;
+  if (piece.inStock === (type === "IN")) {
+    return { ok: false, code: "DUPLICATE", error: `${labelUnit(product.unitType)} already ${piece.inStock ? "in" : "out of"} stock.` };
+  }
+  if (type === "OUT" && quantity < 1) return { ok: false, code: "INSUFFICIENT_STOCK", error: "No stock available for this product." };
+  return { ok: true, data: { type, barcode: label.barcode, product } };
+}
+
 export async function scanAdjustStock(rawInput: {
+  confirmation: StockReview;
   barcode: string;
   printedSku?: string;
   type: TransactionAction;
@@ -653,16 +741,19 @@ export async function scanAdjustStock(rawInput: {
   unitMode?: "unit" | "box";
   note?: string;
 }): Promise<ActionResult<{ product: ProductDTO; transaction: TransactionDTO; generated: boolean }>> {
-  const denied = await checkEditorAccess();
-  if (denied) return denied;
+  const editor = await checkEditorAccess();
+  if (!editor.ok) return editor;
   const parsed = scanSchema.safeParse(rawInput);
   if (!parsed.success) {
     return { ok: false, code: "VALIDATION", error: "Scan one SKU or piece label at a time." };
   }
-  const { barcode, type, note, printedSku } = parsed.data;
+  const { barcode, type, note, printedSku, confirmation } = parsed.data;
+  if (confirmation.type !== type || confirmation.barcode !== (parsePieceCode(barcode)?.barcode ?? barcode)) {
+    return { ok: false, code: "VALIDATION", error: "Scan again to confirm this product." };
+  }
   try {
     const result = await prisma.$transaction(async tx => {
-      const move = await scanPieceOrSku(tx, barcode, type, note, printedSku);
+      const move = await scanPieceOrSku(tx, confirmation, editor.data.recorder, note, printedSku);
       if (!move.ok && move.code === "DUPLICATE") {
         return { ...move, product: serializeProduct(move.product) };
       }
@@ -675,6 +766,9 @@ export async function scanAdjustStock(rawInput: {
     if (result.ok) revalidateInventoryViews();
     return result;
   } catch (error) {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2025") {
+      return { ok: false, code: "VALIDATION", error: "Product or stock changed. Please scan again." };
+    }
     console.error("scanAdjustStock failed:", error);
     return { ok: false, code: "UNKNOWN", error: "Failed to update stock." };
   }
@@ -700,6 +794,7 @@ export async function getTransactionHistory(options?: {
       { product: { name: { contains: search, mode: "insensitive" } } },
       { product: { barcode: { contains: search, mode: "insensitive" } } },
       { pieceBarcode: { contains: search.replace(/[ -]/g, "") } },
+      { recordedByName: { contains: search, mode: "insensitive" } },
       { note: { contains: search, mode: "insensitive" } },
     ];
   }

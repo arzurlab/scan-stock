@@ -1,4 +1,5 @@
 import { expect, mock, test } from "bun:test";
+import { Prisma } from "../generated/prisma/client";
 import { NextRequest } from "next/server";
 import { subscribeInventorySync } from "../hooks/use-inventory-sync";
 
@@ -46,10 +47,89 @@ const db = {
 const revalidate = mock(() => {});
 mock.module("next/cache", () => ({ revalidatePath: revalidate }));
 mock.module("../lib/auth", () => ({ auth: { api: { getSession: async () => ({}) } } }));
-mock.module("../lib/auth-session", () => ({ requireSession: async () => ({}), requireEditorSession: async () => ({}) }));
+const user = { id: "user-1", name: "Sok Dara" };
+let role = "EDITOR";
+mock.module("../lib/auth-session", () => ({
+  requireSession: async () => ({}),
+  requireEditorSession: async () => {
+    if (role === "VIEWER") throw new Error("FORBIDDEN_EDITOR");
+    return { session: { user }, role };
+  },
+}));
 mock.module("../lib/prisma", () => ({ prisma: db }));
-const { scanAdjustStock, getProducts, getDashboardData, getTransactionHistory, updateCategory, deleteCategory } = await import("../actions/inventory");
+const { createProduct, updateProduct, previewStock, scanAdjustStock, getProducts, getDashboardData, getTransactionHistory, updateCategory, deleteCategory } = await import("../actions/inventory");
 const { GET } = await import("../app/api/inventory/stream/route");
+
+test("opening stock records the signed-in editor", async () => {
+  const original = db.$transaction;
+  const create = mock(() => ({}));
+  const created = { ...item, code: 1, lastSerial: item.quantity };
+  db.$transaction = async run => run({
+    category: { upsert: async () => ({ id: "c" }), findUniqueOrThrow: async () => ({ code: 1 }) },
+    $queryRaw: async () => [{ labelUnit: null }],
+    $executeRaw: async () => {},
+    product: { create: async () => created, update: async () => created },
+    stockTransaction: { create },
+  });
+  try {
+    expect((await createProduct(item)).ok).toBe(true);
+    expect(create.mock.calls[0][0].data).toMatchObject({
+      recordedById: user.id, recordedByName: user.name, type: "IN", quantityChanged: item.quantity,
+    });
+  } finally {
+    db.$transaction = original;
+  }
+});
+
+test("only owners can add units on edit and each addition issues labels and records one receipt", async () => {
+  const original = db.$transaction;
+  const current = { ...item, code: 13, lastSerial: 8, quantity: 5 };
+  const inserts = mock(async () => {});
+  const create = mock(async () => ({}));
+  const update = mock(async ({ where, data }) => {
+    if (data.quantity) {
+      expect(where).toMatchObject({ quantity: current.quantity, lastSerial: current.lastSerial });
+      current.quantity += data.quantity.increment;
+    }
+    if (data.lastSerial) current.lastSerial += data.lastSerial.increment;
+    return { ...current };
+  });
+  db.$transaction = async run => run({
+    category: { upsert: async () => ({ id: "c" }), findUniqueOrThrow: async () => ({ code: 9 }) },
+    $queryRaw: async () => [{ labelUnit: null }],
+    $executeRaw: inserts,
+    product: { findUnique: async () => ({ ...current }), update },
+    stockTransaction: { create },
+  });
+  const submit = addQuantity => updateProduct(item.id, { ...item, addQuantity, canAddStock: true });
+  try {
+    role = "VIEWER";
+    expect((await submit(3)).ok).toBe(false);
+    role = "EDITOR";
+    expect((await submit(3)).ok).toBe(false);
+    expect((await updateProduct(item.id, { ...item, quantity: 8 })).ok).toBe(false);
+    expect(update).not.toHaveBeenCalled();
+    expect((await submit(0)).ok).toBe(true);
+    role = "OWNER";
+    for (const invalid of [-1, 0.5, 1_000_000]) {
+      expect((await submit(invalid)).ok).toBe(false);
+    }
+    expect(create).not.toHaveBeenCalled();
+    expect(inserts).not.toHaveBeenCalled();
+    expect((await submit(3)).data).toMatchObject({ quantity: 8, lastSerial: 11 });
+    expect(inserts.mock.calls[0].slice(1)).toEqual(["0009000013", item.id, true, 9, 11]);
+    expect(create.mock.calls[0][0].data).toMatchObject({
+      recordedById: user.id, recordedByName: user.name, type: "IN", quantityChanged: 3, resultingStock: 8,
+    });
+    expect((await submit(3)).ok).toBe(false);
+    expect(current.quantity).toBe(8);
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(inserts).toHaveBeenCalledTimes(1);
+  } finally {
+    role = "EDITOR";
+    db.$transaction = original;
+  }
+});
 
 test("category edits preserve codes, rename linked products and protect nonempty categories", async () => {
   const original = db.$transaction;
@@ -97,22 +177,32 @@ test("both scans notify connected clients and update Dashboard and Products", as
     expect(await read()).toContain("event: connected");
     for (const [type, expected] of [["IN", 6], ["OUT", 5]]) {
       revalidate.mockClear();
-      const result = await scanAdjustStock({ barcode: "0001-000001-00000006", type });
+      const barcode = "0001-000001-00000006";
+      const confirmation = (await previewStock(barcode, type)).data;
+      user.name = type === "IN" ? "Sok Dara" : "Chan Bopha";
+      const result = await scanAdjustStock({ barcode, type, confirmation, recordedByName: "Fake" });
       expect(result.ok).toBe(true);
       expect(result.data.generated).toBe(false);
       expect(await read()).toContain("event: inventory");
       expect(revalidate).toHaveBeenCalledWith("/");
       expect(revalidate).toHaveBeenCalledWith("/products");
       const dashboard = await getDashboardData();
+      expect(dashboard.categoryBreakdown[0].products).toEqual([{
+        id: item.id, name: item.name, barcode: item.barcode, quantity: expected,
+        individualUnits: expected, stockValue: expected * 2, needsReorder: expected <= 5,
+        reorderCost: expected <= 5 ? (15 - expected) * 2 : 0,
+      }]);
       expect(dashboard.totalItemsInStock).toBe(expected);
       expect(dashboard.totalInventoryValue).toBe(expected * 2);
       expect(dashboard.lowStockCount).toBe(expected <= 5 ? 1 : 0);
       expect((await getProducts())[0].quantity).toBe(expected);
       const [latest] = await getTransactionHistory();
+      expect(latest.recordedByName).toBe(user.name);
+      expect(ledger[0].recordedById).toBe(user.id);
       expect(latest.category).toBe("Drinks");
       expect(latest.type).toBe(type);
       expect(latest.barcode).toBe(piece.barcode);
-      const repeat = await scanAdjustStock({ barcode: piece.barcode, type });
+      const repeat = await scanAdjustStock({ barcode: piece.barcode, type, confirmation });
       expect(repeat.code).toBe("DUPLICATE");
       expect(item.quantity).toBe(expected);
     }
@@ -121,9 +211,10 @@ test("both scans notify connected clients and update Dashboard and Products", as
     expect(denied.code).toBe("VALIDATION");
     expect((await scanAdjustStock({ barcode: piece.barcode, type: "IN", quantity: 2 })).code).toBe("VALIDATION");
     expect((await scanAdjustStock({ barcode: piece.barcode, type: "IN", unitMode: "box" })).code).toBe("VALIDATION");
-    expect((await scanAdjustStock({ barcode: "000100000100000007", type: "OUT" })).code).toBe("NOT_FOUND");
+    expect((await previewStock("000100000100000007", "OUT")).code).toBe("NOT_FOUND");
     expect(revalidate).not.toHaveBeenCalled();
     expect(ledger).toHaveLength(2);
+    expect(ledger[1].recordedByName).toBe("Sok Dara");
   } finally {
     await reader.cancel();
   }
@@ -135,9 +226,15 @@ test("Stock In issues a distinct piece per SKU scan and rejects unknown SKUs and
   const inserts = [];
   const findUnique = db.product.findUnique;
   const update = db.product.update;
-  db.product.findUnique = async ({ where }) => where.barcode === "PEN-BLUE" ? item : null;
+  db.product.findUnique = async ({ where }) => {
+    const { id, barcode, name, unitType, lastSerial } = item;
+    return where.barcode === barcode ? { id, barcode, name, unitType, lastSerial } : null;
+  };
   db.product.update = async args => {
     if (!args.data.lastSerial) return update(args);
+    if (Object.entries(args.where).some(([key, value]) => item[key] !== value)) {
+      throw new Prisma.PrismaClientKnownRequestError("Product changed", { code: "P2025", clientVersion: "test" });
+    }
     item.lastSerial += args.data.lastSerial.increment;
     return item;
   };
@@ -145,17 +242,27 @@ test("Stock In issues a distinct piece per SKU scan and rejects unknown SKUs and
   db.$executeRaw = async (_, prefix, productId, inStock, start, end) => {
     inserts.push({ prefix, productId, inStock, start, end });
   };
-  Object.assign(item, { code: 9, lastSerial: 5 });
+  Object.assign(item, { barcode: "PEN-BLUE", code: 9, lastSerial: 5 });
   try {
-    const receive = () => scanAdjustStock({ barcode: "PEN-BLUE", type: "IN" });
-    const a = await receive();
-    const b = await receive();
+    const preview = async () => (await previewStock("PEN-BLUE", "IN")).data;
+    const receive = confirmation => scanAdjustStock({ barcode: "PEN-BLUE", type: "IN", confirmation });
+    const first = await preview();
+    expect(first.product.name).toBe(item.name);
+    expect(first.lastSerial).toBe(5);
+    expect((await receive()).code).toBe("VALIDATION");
+    expect((await receive({ ...first, product: { ...first.product, name: "changed" } })).code).toBe("VALIDATION");
+    expect(inserts).toHaveLength(0);
+    expect(item.quantity).toBe(saved.quantity);
+    const a = await receive(first);
+    expect((await receive(first)).code).toBe("VALIDATION");
+    const b = await receive(await preview());
+    expect(a.data.transaction.recordedByName).toBe(user.name);
     expect(a.data.generated).toBe(true);
     expect(a.data.transaction.barcode).toBe("000500000900000006");
     expect(b.data.transaction.barcode).toBe("000500000900000007");
     expect(b.data.product.quantity).toBe(saved.quantity + 2);
-    expect((await scanAdjustStock({ barcode: "PEN-BLUE", type: "OUT" })).code).toBe("VALIDATION");
-    expect((await scanAdjustStock({ barcode: "unknown", type: "IN" })).code).toBe("NOT_FOUND");
+    expect((await previewStock("PEN-BLUE", "OUT")).code).toBe("VALIDATION");
+    expect((await previewStock("unknown", "IN")).code).toBe("NOT_FOUND");
     expect(inserts).toHaveLength(2);
     expect(inserts.every(row => row.inStock && row.start === row.end)).toBe(true);
     expect(ledger).toHaveLength(previousLength + 2);
@@ -171,7 +278,55 @@ test("Stock In issues a distinct piece per SKU scan and rejects unknown SKUs and
   }
 });
 
-test("camera pairs the printed name or SKU with a registered piece or box before either stock movement", async () => {
+test("stock in verifies an existing label before receiving it", async () => {
+  const before = ledger.length;
+  const original = piece.inStock;
+  try {
+    piece.inStock = true;
+    expect((await previewStock(piece.barcode, "IN")).code).toBe("DUPLICATE");
+    piece.inStock = false;
+    expect((await previewStock("000100000100000007", "IN")).code).toBe("NOT_FOUND");
+    const { data } = await previewStock(piece.barcode, "IN");
+    expect(data.product.name).toBe(item.name);
+    const submit = confirmation => scanAdjustStock({ barcode: piece.barcode, type: "IN", confirmation });
+    expect((await submit()).code).toBe("VALIDATION");
+    expect((await submit({ ...data, type: "OUT" })).code).toBe("VALIDATION");
+    expect((await submit({ ...data, product: { ...data.product, barcode: "changed" } })).code).toBe("VALIDATION");
+    expect(piece.inStock).toBe(false);
+    expect(ledger.length).toBe(before);
+  } finally {
+    piece.inStock = original;
+  }
+});
+
+test("stock out previews are read-only and confirmations must match the current label and product", async () => {
+  const before = ledger.length;
+  const quantity = item.quantity;
+  const original = piece.inStock;
+  try {
+    piece.inStock = false;
+    expect((await previewStock(piece.barcode, "OUT")).code).toBe("DUPLICATE");
+    expect((await previewStock("000100000100000007", "OUT")).code).toBe("NOT_FOUND");
+    expect((await previewStock(item.barcode, "OUT")).code).toBe("VALIDATION");
+    piece.inStock = true;
+    const { data } = await previewStock("0001-000001-00000006", "OUT");
+    expect(data.barcode).toBe(piece.barcode);
+    expect(data.product).toMatchObject({ id: item.id, name: item.name, barcode: item.barcode });
+    const submit = confirmation => scanAdjustStock({ barcode: piece.barcode, type: "OUT", confirmation });
+    expect((await submit()).code).toBe("VALIDATION");
+    expect((await submit({ ...data, barcode: "000100000100000007" })).code).toBe("VALIDATION");
+    for (const key of ["id", "name", "barcode", "unitType"]) {
+      expect((await submit({ ...data, product: { ...data.product, [key]: "changed" } })).code).toBe("VALIDATION");
+    }
+    expect(piece.inStock).toBe(true);
+    expect(item.quantity).toBe(quantity);
+    expect(ledger.length).toBe(before);
+  } finally {
+    piece.inStock = original;
+  }
+});
+
+test("registered pieces and boxes support optional caption checks and confirmation in both directions", async () => {
   const saved = { ...item };
   const before = ledger.length;
   const original = db.$transaction;
@@ -191,7 +346,8 @@ test("camera pairs the printed name or SKU with a registered piece or box before
       expect(category.labelUnit).toBe(labelUnit);
       expect(item.unitType).toBe(labelUnit);
       for (const type of ["IN", "OUT"]) {
-        const scan = printedSku => scanAdjustStock({ type, barcode: piece.barcode, printedSku });
+        const confirmation = (await previewStock(piece.barcode, type)).data;
+        const scan = printedSku => scanAdjustStock({ type, barcode: piece.barcode, printedSku, confirmation });
         const count = ledger.length;
         const qty = item.quantity;
         expect((await scan("wrong")).code).toBe("LABEL_MISMATCH");
@@ -201,7 +357,7 @@ test("camera pairs the printed name or SKU with a registered piece or box before
         expect(ledger.length).toBe(count);
         expect((await scan("Mineral Water")).code).toBe("LABEL_MISMATCH");
         const caption = (type === "IN") === (labelUnit === "box") ? sku : " MINERAL   water 500 ML ";
-        const result = await scan(caption);
+        const result = await scan(type === "IN" ? caption : undefined);
         expect(result.data.product.name).toBe(item.name);
         expect(result.data.product.barcode).toBe(sku);
         expect(result.data.product.unitType).toBe(labelUnit);

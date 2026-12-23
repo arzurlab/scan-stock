@@ -1,7 +1,28 @@
 import { expect, test } from "bun:test";
 import JsBarcode from "jsbarcode";
+import ExcelJS from "exceljs";
+import { labelWorkbook } from "../lib/label-export";
 import { formatPieceCode, parsePieceCode, piecePrefix } from "../lib/piece-codes";
-import { extractCaption, locateBars } from "../lib/label-caption";
+import { locateBars } from "../lib/label-caption";
+
+test("label software receives exact registered barcodes and fixed-width codes as text", async () => {
+  const product = { name: "Water", category: "Drinks", barcode: "001234" };
+  const labels = [
+    { barcode: "000900001300000001", inStock: false },
+    { barcode: "000900001300000003", inStock: true },
+  ];
+  const blob = await labelWorkbook(product, labels);
+  const book = new ExcelJS.Workbook();
+  await book.xlsx.load(await blob.arrayBuffer());
+  const sheet = book.getWorksheet("Labels");
+  expect(sheet.rowCount).toBe(3);
+  expect(sheet.getRow(2).values.slice(1)).toEqual([
+    labels[0].barcode, "001234", "Water", "Drinks", "0009", "000013", "00000001", "Not in stock",
+  ]);
+  expect(sheet.getCell("A3").value).toBe(labels[1].barcode);
+  expect(sheet.getCell("A3").numFmt).toBe("@");
+  expect(sheet.getCell("G3").value).toBe("00000003");
+});
 
 test("the 18-digit code preserves the category, internal product number and serial", () => {
   expect(parsePieceCode("0001-000042-00000001")).toEqual({
@@ -11,7 +32,7 @@ test("the 18-digit code preserves the category, internal product number and seri
   expect(parsePieceCode("PEN-BLUE")).toBeNull();
 });
 
-test("caption detection excludes dark surroundings, bars and the human-readable serial", () => {
+test("barcode retry finds the bars with or without a printed caption", () => {
   const output = {};
   JsBarcode(output, "000100004200000001", { format: "CODE128C" });
   const bars = output.encodings[0].data;
@@ -29,10 +50,8 @@ test("caption detection excludes dark surroundings, bars and the human-readable 
   }
   rectangle(300, 265, 200, 32, 20);
   expect(locateBars(frame).span).toBe(536);
-  expect(extractCaption(frame)).toBeNull();
   rectangle(390, 102, 10, 30, 20);
-  const crop = extractCaption(frame);
-  expect(crop.pixels.filter(value => value < 128)).toHaveLength(300);
+  expect(locateBars(frame)).toMatchObject({ left: 132, span: 536, moduleWidth: 4 });
 });
 
 test("24 pieces share a category and product prefix with unique Code 128 labels", () => {

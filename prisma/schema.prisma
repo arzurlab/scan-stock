@@ -66,6 +66,8 @@ model StockTransaction {
   type            TransactionType
   quantityChanged Int
   resultingStock  Int
+  recordedById    String?
+  recordedByName  String?
   note            String?
   createdAt       DateTime        @default(now())
 

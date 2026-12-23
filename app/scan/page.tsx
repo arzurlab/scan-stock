@@ -64,7 +64,7 @@ export default function ScanPage() {
           Barcode Scanner
         </h1>
         <p className="hidden text-sm text-muted-foreground sm:block">
-          Scan the full piece or box label, or receive a new unit by SKU.
+          Scan a piece or box barcode, or receive a new unit by SKU. Confirm the product before updating stock.
         </p>
       </div>
       <Suspense

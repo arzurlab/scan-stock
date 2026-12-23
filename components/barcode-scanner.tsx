@@ -17,14 +17,14 @@ import {
   XCircle,
 } from "lucide-react";
 import { toast } from "sonner";
-import { getCategories, scanAdjustStock } from "@/actions/inventory";
+import { getCategories, previewStock, scanAdjustStock } from "@/actions/inventory";
 import { ProductFormDialog } from "@/components/product-form-dialog";
 import { broadcastInventoryUpdate } from "@/hooks/use-inventory-sync";
 import { playErrorFeedback, playSuccessFeedback } from "@/lib/sound";
-import { createLabelReader } from "@/lib/label-ocr";
 import { labelUnit, parsePieceCode } from "@/lib/piece-codes";
 import type {
   ProductDTO,
+  StockReview,
   TransactionAction,
 } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -32,7 +32,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { PiecePreview, printLabels } from "@/components/piece-labels";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
@@ -54,7 +54,6 @@ interface SessionLogItem {
   barcode: string;
   productName?: string;
   sku?: string;
-  printedText?: string;
   category?: string;
   unit?: string;
   type: TransactionAction;
@@ -69,9 +68,8 @@ export function BarcodeScanner() {
   const [mode, setMode] = useState<TransactionAction>("IN");
   const [manualBarcode, setManualBarcode] = useState("");
   const [unknownPiece, setUnknownPiece] = useState("");
-  const [review, setReview] = useState<{ barcode: string; text: string; mismatch: boolean } | null>(null);
-  const [readingText, setReadingText] = useState(false);
-  const [labelReader] = useState(createLabelReader);
+  const [review, setReview] = useState<StockReview | null>(null);
+  const pendingReview = useRef<StockReview | null>(null);
   const [registration, setRegistration] = useState<{
     sku: string;
     categories: Awaited<ReturnType<typeof getCategories>>;
@@ -141,27 +139,39 @@ export function BarcodeScanner() {
     setTorchSupported(false);
   }, []);
 
+  const startCooldown = useCallback(() => {
+    lastScanTimeRef.current = Date.now();
+    setCooldownActive(true);
+    if (cooldownTimerRef.current) clearTimeout(cooldownTimerRef.current);
+    cooldownTimerRef.current = setTimeout(() => setCooldownActive(false), SCAN_COOLDOWN_MS);
+  }, []);
+
+  const closeReview = useCallback(() => {
+    pendingReview.current = null;
+    setReview(null);
+    if (scannerRef.current) startCooldown();
+  }, [startCooldown]);
+
   const processBarcode = useCallback(
-    async (rawBarcode: string, source: "camera" | "manual", printedText?: string) => {
+    async (rawBarcode: string, source: "camera" | "manual" | "confirm") => {
       const barcode = rawBarcode.trim();
       if (!barcode || isProcessingRef.current) return;
+      const confirmation = pendingReview.current;
+      // Camera callbacks outlive the render that opened the dialog.
+      if (confirmation && source !== "confirm") return;
+      if (!confirmation && source === "confirm") return;
       const label = parsePieceCode(barcode);
 
       const now = Date.now();
       if (source === "camera") {
         if (now - lastScanTimeRef.current < SCAN_COOLDOWN_MS) return;
-        lastScanTimeRef.current = now;
-        setCooldownActive(true);
-        if (cooldownTimerRef.current) clearTimeout(cooldownTimerRef.current);
-        cooldownTimerRef.current = setTimeout(() => {
-          setCooldownActive(false);
-        }, SCAN_COOLDOWN_MS);
+        startCooldown();
       }
 
       isProcessingRef.current = true;
       setIsProcessing(true);
 
-      const currentMode = modeRef.current;
+      const currentMode = confirmation?.type ?? modeRef.current;
       const timeLabel = new Date().toLocaleTimeString([], {
         hour: "2-digit",
         minute: "2-digit",
@@ -169,27 +179,24 @@ export function BarcodeScanner() {
       });
 
       try {
-        if (source === "camera" && label) {
+        let result: Awaited<ReturnType<typeof scanAdjustStock>>;
+        if (!confirmation) {
           const instance = scannerRef.current;
-          if (!instance) return;
-          // Read the exact decode frame before html5-qrcode draws the next one.
-          const canvas = readerRef.current?.querySelector("canvas");
-          setReadingText(true);
-          printedText = canvas ? await labelReader.read(canvas).catch(() => "") : "";
-          setReadingText(false);
-          if (instance !== scannerRef.current) return;
-          if (!printedText || printedText.length > 160) {
-            await stopCamera();
-            setReview({ barcode: label.barcode, text: "", mismatch: false });
+          const preview = await previewStock(barcode, currentMode);
+          if (source === "camera" && instance !== scannerRef.current) return;
+          if (preview.ok) {
+            pendingReview.current = preview.data;
+            setReview(preview.data);
             return;
           }
-          lastScanTimeRef.current = Date.now();
+          result = preview;
+        } else {
+          result = await scanAdjustStock({
+            barcode,
+            type: currentMode,
+            confirmation,
+          });
         }
-        const result = await scanAdjustStock({
-          barcode,
-          type: currentMode,
-          printedSku: printedText,
-        });
 
         if (result.ok) {
           const { product, transaction, generated } = result.data;
@@ -231,10 +238,7 @@ export function BarcodeScanner() {
         }
 
         playErrorFeedback();
-        if (result.code === "LABEL_MISMATCH") {
-          if (scannerRef.current) await stopCamera();
-          setReview({ barcode, text: printedText ?? "", mismatch: true });
-        } else if (result.code === "NOT_FOUND") {
+        if (result.code === "NOT_FOUND") {
           if (scannerRef.current) await stopCamera();
           if (label) {
             setUnknownPiece(barcode);
@@ -252,7 +256,6 @@ export function BarcodeScanner() {
             barcode: label?.barcode ?? barcode,
             productName: result.product?.name,
             sku: result.product?.barcode,
-            printedText,
             category: result.product?.category,
             unit: result.product && labelUnit(result.product.unitType),
             type: currentMode,
@@ -267,13 +270,16 @@ export function BarcodeScanner() {
       } catch {
         if (scannerRef.current) await stopCamera();
         playErrorFeedback();
-        toast.error("Scan could not be confirmed. Check History before retrying.");
+        toast.error(!confirmation
+          ? "Could not look up the product. Scan again."
+          : "Scan could not be confirmed. Check History before retrying.");
       } finally {
+        if (confirmation) closeReview();
         isProcessingRef.current = false;
         setIsProcessing(false);
       }
     },
-    [stopCamera, labelReader]
+    [stopCamera, startCooldown, closeReview]
   );
 
   const startCamera = useCallback(async () => {
@@ -310,7 +316,6 @@ export function BarcodeScanner() {
           fps: 10,
           videoConstraints: CAMERA_CONSTRAINTS,
           disableFlip: true,
-          // Capture the upper caption even if the bars sit high in the guide.
           qrbox: (width, height) => ({
             width,
             height: Math.min(height, Math.round(width / 2)),
@@ -320,7 +325,7 @@ export function BarcodeScanner() {
           if (scannerRef.current === html5QrCode) void processBarcode(decodedText, "camera");
         },
         () => {
-          if (isProcessingRef.current || scannerRef.current !== html5QrCode) return;
+          if (isProcessingRef.current || pendingReview.current || scannerRef.current !== html5QrCode) return;
           const frame = readerRef.current?.querySelector("canvas");
           if (!frame) return;
           void retry(frame).then(text => {
@@ -384,10 +389,9 @@ export function BarcodeScanner() {
   useEffect(() => {
     return () => {
       if (cooldownTimerRef.current) clearTimeout(cooldownTimerRef.current);
-      labelReader.dispose();
       void stopCamera();
     };
-  }, [stopCamera, labelReader]);
+  }, [stopCamera]);
 
   async function handleManualSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -514,7 +518,7 @@ export function BarcodeScanner() {
                 </div>
 
                 <p className="pointer-events-none absolute inset-x-0 bottom-3 mx-auto w-fit rounded-full bg-black/70 px-3 py-1 text-center text-xs text-white">
-                  Center the bars. Keep the name or SKU visible.
+                  {isStockIn ? "Center the SKU or unit barcode." : "Center the piece or box barcode."}
                 </p>
 
                 {/* Live status pill */}
@@ -532,7 +536,7 @@ export function BarcodeScanner() {
                     )}
                   >
                     {isProcessing
-                      ? readingText ? "Reading label..." : "Checking stock..."
+                      ? "Checking stock..."
                       : cooldownActive
                         ? "Cooldown (1.8s)..."
                         : `Scanning • ${isStockIn ? "+" : "-"}1 mode`}
@@ -628,7 +632,7 @@ export function BarcodeScanner() {
           <CardContent className="space-y-4 p-3.5 sm:p-4">
             <Tabs
               value={mode}
-              onValueChange={(value) => setMode(value as TransactionAction)}
+              onValueChange={(value) => { if (!isProcessing && !review) setMode(value as TransactionAction); }}
               className="w-full"
             >
               <TabsList className="grid h-14 w-full grid-cols-2 rounded-2xl bg-muted/80 p-1.5">
@@ -652,11 +656,11 @@ export function BarcodeScanner() {
             </Tabs>
 
             <div className="space-y-1 rounded-xl bg-muted/60 p-4 text-sm">
-              <p className="font-semibold">One scan moves one piece or box</p>
+              <p className="font-semibold">Confirm one piece or box</p>
               <p className="text-muted-foreground">
-                The camera checks the name or SKU above the bars against the unique
-                18-digit code below. The category sets the unit.
-                {isStockIn && " Scan a standalone SKU only to receive a new unit and print its label."}
+                {isStockIn
+                  ? "Scan an existing label to return a unit, or scan a product SKU to receive a new one. Check the product and tap Confirm."
+                  : "Scan the 18-digit barcode, check the product, then tap Confirm to remove one unit."}
               </p>
             </div>
           </CardContent>
@@ -694,10 +698,8 @@ export function BarcodeScanner() {
               >
                 {isProcessing ? (
                   <Loader2 className="h-4 w-4 animate-spin" />
-                ) : isStockIn ? (
-                  `+1`
                 ) : (
-                  `-1`
+                  "Check"
                 )}
               </Button>
             </div>
@@ -732,7 +734,6 @@ export function BarcodeScanner() {
                       {item.productName ?? "Label scan"}{item.category && ` · ${item.category}`}
                     </p>
                     {item.sku && <p className="break-all text-xs">SKU <code>{item.sku}</code></p>}
-                    {!item.sku && item.printedText && <p className="break-all text-xs">Label text {item.printedText}</p>}
                     <p className="break-words text-xs text-muted-foreground">
                       {item.unit ?? "Scanned"} code <code>{item.barcode}</code>
                     </p>
@@ -777,32 +778,32 @@ export function BarcodeScanner() {
           else toast.info("Opening stock is already counted. Print the labels from Products.");
         }}
       />
-      <Dialog open={!!review} onOpenChange={open => { if (!open) setReview(null); }}>
-        {review && <DialogContent className="sm:max-w-md">
+      <Dialog open={!!review} onOpenChange={open => {
+        if (!open && !isProcessingRef.current) closeReview();
+      }}>
+        {review && <DialogContent showCloseButton={false} className="sm:max-w-md">
           <DialogHeader>
-            <DialogTitle>{review.mismatch ? "Label mismatch" : "Check the product name or SKU"}</DialogTitle>
+            <DialogTitle>Confirm stock {review.type === "IN" ? "in" : "out"}</DialogTitle>
             <DialogDescription>
-              {review.mismatch ? "The text above the bars does not match the registered product name or SKU." : "The camera could not read the text above the bars."}
-              {" "}Stock has not changed. Check the label or cancel and rescan.
+              {review.type === "OUT" ? "Remove" : "Add"} 1 {labelUnit(review.product.unitType).toLowerCase()}{" "}
+              {review.type === "OUT" ? "from" : "to"} stock?
             </DialogDescription>
           </DialogHeader>
-          <p className="text-sm">Bottom code <code>{review.barcode}</code></p>
-          <form className="space-y-3" onSubmit={event => {
-            event.preventDefault();
-            if (!review.text.trim()) return;
-            setReview(null);
-            void processBarcode(review.barcode, "manual", review.text.trim());
-          }}>
-            <label className="text-sm" htmlFor="printed-text">Product name or SKU above the bars</label>
-            <Input id="printed-text" autoComplete="off" required maxLength={160} value={review.text}
-              onChange={event => setReview({ ...review, text: event.target.value })} />
-            <div className="flex justify-end gap-2">
-              <Button type="button" variant="outline" onClick={() => setReview(null)}>Cancel</Button>
-              <Button type="submit" disabled={!review.text.trim() || isProcessing}>
-                Verify and stock {isStockIn ? "in" : "out"}
-              </Button>
-            </div>
-          </form>
+          <div className="min-w-0 space-y-1 rounded-xl bg-muted p-4 text-sm">
+            <p className="break-words text-lg font-semibold">{review.product.name}</p>
+            <p className="break-all">SKU <code>{review.product.barcode}</code></p>
+            {review.lastSerial === undefined
+              ? <p className="break-all text-muted-foreground">Barcode <code>{review.barcode}</code></p>
+              : <p className="text-muted-foreground">A new label will be ready to print.</p>}
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <DialogClose render={<Button variant="outline" className="h-12" disabled={isProcessing} />}>Cancel</DialogClose>
+            <Button className={cn("h-12 text-white", review.type === "IN"
+              ? "bg-emerald-600 hover:bg-emerald-700" : "bg-rose-600 hover:bg-rose-700")} disabled={isProcessing}
+              onClick={() => void processBarcode(review.barcode, "confirm")}>
+              {isProcessing ? "Saving..." : "Confirm"}
+            </Button>
+          </div>
         </DialogContent>}
       </Dialog>
       <Dialog open={!!unknownPiece} onOpenChange={open => { if (!open) setUnknownPiece(""); }}>

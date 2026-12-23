@@ -2,9 +2,9 @@
 
 import { useMemo, useState } from "react";
 import Link from "next/link";
-import { ArrowDownLeft, ArrowUpRight, CalendarDays, Download, History, Loader2, Search } from "lucide-react";
+import { ArrowDown, ArrowDownLeft, ArrowUp, ArrowUpDown, ArrowUpRight, CalendarDays, Download, History, Loader2, Search } from "lucide-react";
 import { toast } from "sonner";
-import { groupHistory, historyTime, type HistoryEntry } from "@/lib/history";
+import { groupHistory, historyTime, orderHistory, type HistoryEntry, type HistoryOrder } from "@/lib/history";
 import { getCategoryColorClasses } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
@@ -52,6 +52,7 @@ export function HistoryTable({ initialTransactions, categoryColors, nextPage }: 
       if (!q) return true;
       return (
         tx.productName.toLowerCase().includes(q) ||
+        tx.recordedByName?.toLowerCase().includes(q) ||
         tx.category.toLowerCase().includes(q) ||
         tx.barcode.toLowerCase().includes(q) ||
         (/^\d{4}-\d{6}-\d{8}$/.test(q) && tx.barcode === q.replaceAll("-", "")) ||
@@ -81,7 +82,7 @@ export function HistoryTable({ initialTransactions, categoryColors, nextPage }: 
             <Input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search product, barcode or category..."
+              placeholder="Search product, barcode, category or user..."
               className="h-11 rounded-xl pl-10"
             />
           </div>
@@ -157,7 +158,7 @@ export function HistoryTable({ initialTransactions, categoryColors, nextPage }: 
 
       {nextPage && (
         <div className="flex items-center justify-between gap-3 text-xs text-muted-foreground">
-          <span>Filters apply to the latest {initialTransactions.length.toLocaleString("en-US")} transactions loaded.</span>
+          <span>Filters and sorting apply to the latest {initialTransactions.length.toLocaleString("en-US")} transactions loaded.</span>
           <Link href={`/history?page=${nextPage}`} scroll={false} prefetch={false}
             className="shrink-0 font-medium text-foreground underline underline-offset-4">
             Load older transactions
@@ -200,14 +201,44 @@ export function HistoryTable({ initialTransactions, categoryColors, nextPage }: 
   );
 }
 
-function CategoryHistory({ month, category, color, rows }: {
+function CategoryHistory({ month, category, color, rows: entries }: {
   month: string;
   category: string;
   color?: string;
   rows: HistoryEntry[];
 }) {
   const [exporting, setExporting] = useState(false);
+  const [order, setOrder] = useState<HistoryOrder>("newest");
+  const rows = useMemo(() => orderHistory(entries, order), [entries, order]);
   const colors = getCategoryColorClasses(color);
+  const timeSort = order === "newest" ? "descending" : order === "oldest" ? "ascending" : undefined;
+  const actionSort = order === "IN" ? "ascending" : order === "OUT" ? "descending" : undefined;
+
+  function sortButton(column: "Time" | "Action") {
+    const isTime = column === "Time";
+    const direction = isTime ? timeSort : actionSort;
+    const Icon = direction === "ascending" ? ArrowUp : direction === "descending" ? ArrowDown : ArrowUpDown;
+    const next = isTime
+      ? order === "newest" ? "oldest" : "newest"
+      : order === "IN" ? "OUT" : "IN";
+    const label = `Sort ${category} in ${month} by ${column.toLowerCase()}, ${next} first`;
+    return (
+      <button
+        type="button"
+        className={cn(
+          "inline-flex min-h-10 items-center gap-1.5 rounded-md font-medium hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
+          direction ? "text-foreground" : "text-muted-foreground"
+        )}
+        aria-label={label}
+        title={label}
+        onClick={() => setOrder(next)}
+      >
+        {column}
+        <Icon aria-hidden className="size-3.5" />
+        {direction && <span className="text-xs text-muted-foreground md:hidden">{order} first</span>}
+      </button>
+    );
+  }
 
   async function exportGroup() {
     setExporting(true);
@@ -255,6 +286,10 @@ function CategoryHistory({ month, category, color, rows }: {
         </Button>
       </div>
       {/* Mobile-friendly card list */}
+      <div className="flex items-center justify-between gap-2 border-b px-4 text-xs md:hidden">
+        {sortButton("Time")}
+        {sortButton("Action")}
+      </div>
       <div className="divide-y divide-border/70 md:hidden">
         {rows.map((tx) => (
           <div
@@ -284,6 +319,9 @@ function CategoryHistory({ month, category, color, rows }: {
                   <span className="font-mono">{tx.barcode}</span> ·{" "}
                   {historyTime.format(new Date(tx.createdAt))}
                 </p>
+                <p className="mt-1 break-words text-xs text-muted-foreground">
+                  {tx.recordedByName ? <>Recorded by <span className="font-medium text-foreground">{tx.recordedByName}</span></> : "User not recorded"}
+                </p>
               </div>
             </div>
             <div className="shrink-0 text-right">
@@ -311,9 +349,10 @@ function CategoryHistory({ month, category, color, rows }: {
       <Table className="hidden md:table" aria-label={category}>
         <TableHeader className="text-muted-foreground">
           <TableRow>
-            <TableHead className="whitespace-nowrap pl-5">Time</TableHead>
+            <TableHead className="whitespace-nowrap pl-5" aria-sort={timeSort}>{sortButton("Time")}</TableHead>
             <TableHead>Product</TableHead>
-            <TableHead className="whitespace-nowrap">Action</TableHead>
+            <TableHead>Recorded by</TableHead>
+            <TableHead className="whitespace-nowrap" aria-sort={actionSort}>{sortButton("Action")}</TableHead>
             <TableHead className="text-right whitespace-nowrap">
               Change
             </TableHead>
@@ -337,6 +376,9 @@ function CategoryHistory({ month, category, color, rows }: {
                     {tx.barcode}
                   </p>
                 </div>
+              </TableCell>
+              <TableCell className="max-w-48 break-words whitespace-normal text-sm">
+                {tx.recordedByName ?? <span className="text-xs text-muted-foreground">Not recorded</span>}
               </TableCell>
               <TableCell>
                 <Badge

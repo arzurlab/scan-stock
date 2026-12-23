@@ -1,6 +1,17 @@
 import type { TransactionDTO } from "./types";
 
 export type HistoryEntry = TransactionDTO & { category: string };
+export type HistoryOrder = "newest" | "oldest" | "IN" | "OUT";
+
+export function orderHistory(rows: HistoryEntry[], order: HistoryOrder) {
+  return [...rows].sort((a, b) => {
+    if ((order === "IN" || order === "OUT") && a.type !== b.type) {
+      return a.type === order ? -1 : 1;
+    }
+    const elapsed = Date.parse(a.createdAt) - Date.parse(b.createdAt);
+    return order === "oldest" ? elapsed : -elapsed;
+  });
+}
 
 const timeZone = "Asia/Phnom_Penh";
 const monthFormat = new Intl.DateTimeFormat("en-US", {

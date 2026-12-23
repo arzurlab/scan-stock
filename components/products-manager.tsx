@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState, useTransition } from "react";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import {
   Barcode,
   LayoutGrid,
@@ -42,7 +42,8 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { ProductList } from "@/components/product-list";
 import { PieceLabels } from "@/components/piece-labels";
-import { piecePrefix } from "@/lib/piece-codes";
+import { categoryCode, piecePrefix, productCode } from "@/lib/piece-codes";
+import { CopyCode } from "@/components/copy-code";
 import { ProductFormDialog } from "@/components/product-form-dialog";
 import { CategoryManagerDialog } from "@/components/category-manager-dialog";
 
@@ -50,12 +51,14 @@ interface ProductsManagerProps {
   initialProducts: ProductDTO[];
   initialCategories: CategoryDTO[];
   canEdit?: boolean;
+  canAddStock?: boolean;
 }
 
 export function ProductsManager({
   initialProducts,
   initialCategories,
   canEdit = true,
+  canAddStock = false,
 }: ProductsManagerProps) {
   const router = useRouter();
   const [, startTransition] = useTransition();
@@ -74,9 +77,19 @@ export function ProductsManager({
     });
   });
   const [search, setSearch] = useState("");
-  const [categoryId, setCategoryId] = useState<string | null>(null);
-  const category = managedCategories.find(c => c.id === categoryId)?.name ?? null;
-  const [viewMode, setViewMode] = useState<"grid" | "list">("grid");
+  const params = useSearchParams();
+  const categoryId = params.get("category");
+  // The dashboard uses the category name as the ID for legacy products without a category record.
+  const category = managedCategories.find(c => c.id === categoryId)?.name ??
+    products.find(p => p.category === categoryId)?.category ?? null;
+  const viewMode = params.get("view") === "list" ? "list" : "grid";
+
+  function setFilter(key: "category" | "view", value: string | null) {
+    const url = new URL(window.location.href);
+    if (value === null) url.searchParams.delete(key);
+    else url.searchParams.set(key, value);
+    window.history.replaceState(null, "", url.href);
+  }
 
   const [formOpen, setFormOpen] = useState(false);
   const [categoryManagerOpen, setCategoryManagerOpen] = useState(false);
@@ -92,6 +105,10 @@ export function ProductsManager({
     return map;
   }, [managedCategories]);
 
+  const categoryCodes = useMemo(() => new Map(
+    managedCategories.map(c => [c.name, c.code])
+  ), [managedCategories]);
+
   const filteredProducts = useMemo(() => {
     const q = search.trim().toLowerCase();
     const digits = q.replace(/[ -]/g, "");
@@ -100,17 +117,19 @@ export function ProductsManager({
     return products.filter((p) => {
       if (category !== null && p.category !== category) return false;
       if (!q) return true;
+      const code = categoryCodes.get(p.category);
       if (prefix && serial > 0 && serial <= p.lastSerial) {
-        const code = managedCategories.find(c => c.name === p.category)?.code;
         if (code && piecePrefix(code, p.code) === prefix) return true;
       }
       return (
+        productCode(p.code) === q ||
+        (code !== undefined && categoryCode(code) === q) ||
         p.name.toLowerCase().includes(q) ||
         p.barcode.toLowerCase().includes(q) ||
         p.category.toLowerCase().includes(q)
       );
     });
-  }, [products, search, category, managedCategories]);
+  }, [products, search, category, categoryCodes]);
 
   function openCreateDialog() {
     setEditingProduct(null);
@@ -162,14 +181,15 @@ export function ProductsManager({
           <Input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search name, barcode, category..."
+            placeholder="Search name, code, barcode or category"
             className="h-11 rounded-xl bg-card pl-10"
           />
         </div>
         <div className="inline-flex h-11 shrink-0 items-center rounded-xl border border-border/80 bg-card p-1">
           <button
             type="button"
-            onClick={() => setViewMode("grid")}
+            onClick={() => setFilter("view", null)}
+            aria-pressed={viewMode === "grid"}
             aria-label="Grid view"
             title="Grid view"
             className={cn(
@@ -184,7 +204,8 @@ export function ProductsManager({
           </button>
           <button
             type="button"
-            onClick={() => setViewMode("list")}
+            onClick={() => setFilter("view", "list")}
+            aria-pressed={viewMode === "list"}
             aria-label="List view"
             title="List view"
             className={cn(
@@ -222,11 +243,12 @@ export function ProductsManager({
       </div>
 
       {/* Category Filter Pills */}
-      {managedCategories.length > 0 && (
+      {(managedCategories.length > 0 || category !== null) && (
         <div className="flex gap-1.5 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           <button
             type="button"
-            onClick={() => setCategoryId(null)}
+            onClick={() => setFilter("category", null)}
+            aria-pressed={category === null}
             className={cn(
               "shrink-0 rounded-full px-3.5 py-1.5 text-xs font-semibold transition-all",
               category === null
@@ -242,7 +264,8 @@ export function ProductsManager({
               <button
                 key={id}
                 type="button"
-                onClick={() => setCategoryId(id)}
+                onClick={() => setFilter("category", id)}
+                aria-pressed={category === cat}
                 className={cn(
                   "inline-flex shrink-0 items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition-all",
                   category === cat
@@ -290,6 +313,7 @@ export function ProductsManager({
         <ProductList
           products={filteredProducts}
           colorByCategory={colorByCategory}
+          categoryCodes={categoryCodes}
           canEdit={canEdit}
           onEdit={openEditDialog}
           onDelete={setDeletingProduct}
@@ -297,6 +321,7 @@ export function ProductsManager({
       ) : (
         <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2 xl:grid-cols-3">
           {filteredProducts.map((product) => {
+            const code = categoryCodes.get(product.category);
             const status = getStockStatus(
               product.quantity,
               product.lowStockThreshold
@@ -373,6 +398,11 @@ export function ProductsManager({
                         </div>
                       </div>
 
+                      <div className="flex flex-wrap gap-1.5">
+                        {code !== undefined && <CopyCode label="Category" value={categoryCode(code)} />}
+                        <CopyCode label="Product" value={productCode(product.code)} />
+                      </div>
+
                       {/* Stock health bar */}
                       <div className="space-y-1 pt-0.5">
                         <div className="h-1.5 w-full max-w-[240px] overflow-hidden rounded-full bg-muted">
@@ -442,6 +472,7 @@ export function ProductsManager({
       )}
 
       <ProductFormDialog
+        canAddStock={canAddStock}
         open={formOpen}
         onOpenChange={setFormOpen}
         initialProduct={editingProduct}

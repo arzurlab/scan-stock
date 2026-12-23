@@ -1,7 +1,19 @@
 import { expect, test } from "bun:test";
-import { groupHistory } from "../lib/history";
+import { groupHistory, orderHistory } from "../lib/history";
 import ExcelJS from "exceljs";
 import { buildHistoryExport } from "../lib/history-export";
+
+test("category ordering groups actions newest first and keeps source rows unchanged", () => {
+  const rows = ["OUT", "IN", "IN", "OUT"].map((type, i) => ({
+    id: i, type, createdAt: new Date(Date.UTC(2026, 11, 23, 11, i)).toISOString(),
+  }));
+  const ids = order => orderHistory(rows, order).map(row => row.id);
+  expect(ids("newest")).toEqual([3, 2, 1, 0]);
+  expect(ids("oldest")).toEqual([0, 1, 2, 3]);
+  expect(ids("IN")).toEqual([2, 1, 3, 0]);
+  expect(ids("OUT")).toEqual([3, 0, 2, 1]);
+  expect(rows.map(row => row.id)).toEqual([0, 1, 2, 3]);
+});
 
 test("group workbook contains only displayed rows in order with local dates and text barcodes", async () => {
   const sample = {
@@ -9,7 +21,7 @@ test("group workbook contains only displayed rows in order with local dates and 
     type: "IN", quantityChanged: 5, resultingStock: 5, createdAt: "2026-12-31T17:00:00Z",
   };
   const [group] = groupHistory([
-    { ...sample, type: "OUT", quantityChanged: -2, resultingStock: 3, createdAt: "2026-12-31T17:15:00Z" },
+    { ...sample, recordedByName: "Chan Bopha", type: "OUT", quantityChanged: -2, resultingStock: 3, createdAt: "2026-12-31T17:15:00Z" },
     sample,
     { ...sample, category: "Other" },
     { ...sample, createdAt: "2026-12-31T16:59:59Z" },
@@ -32,10 +44,16 @@ test("group workbook contains only displayed rows in order with local dates and 
   expect(sheet.getCell("G8").value).toBe(3);
   expect(["A5", "C5", "D5", "F5"].map(address => sheet.getCell(address).result)).toEqual([2, 5, 2, 3]);
   expect(sheet.getCell("F5").formula).toBe("SUBTOTAL(109,F8:F9)");
-  expect(sheet.autoFilter).toBe("A7:J9");
-  expect(sheet.getColumn("I").hidden).toBe(true);
+  expect(sheet.autoFilter).toBe("A7:K9");
+  expect(sheet.getCell("I7").value).toBe("Recorded by");
+  expect(sheet.getCell("I8").value).toBe("Chan Bopha");
+  expect(sheet.getCell("I9").value).toBe("Not recorded");
+  expect(sheet.getColumn("J").hidden).toBe(true);
+  expect(sheet.getColumn("K").hidden).toBe(true);
+  expect(sheet.getCell("C5").formula).toBe("SUBTOTAL(109,J8:J9)");
+  expect(sheet.getCell("D5").formula).toBe("SUBTOTAL(109,K8:K9)");
   expect(sheet.views[0].ySplit).toBe(7);
-  expect(sheet.pageSetup.printArea).toBe("A1:H9");
+  expect(sheet.pageSetup.printArea).toBe("A1:I9");
 });
 
 test("long piece codes keep leading zeros and notes have room to wrap", async () => {

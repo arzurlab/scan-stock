@@ -12,6 +12,8 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { CopyCode } from "@/components/copy-code";
+import { categoryCode } from "@/lib/piece-codes";
 
 interface CategoryManagerDialogProps {
   open: boolean;
@@ -39,7 +41,9 @@ export function CategoryManagerDialog({ open, onOpenChange, categories }: Catego
   const selected = "category" in screen ? screen.category : null;
   const deleting = screen.mode === "delete";
   const inUse = deleting && Boolean(selected?.productCount);
-  const matches = categories.filter(c => c.name.toLowerCase().includes(query.trim().toLowerCase()));
+  const search = query.trim().toLowerCase();
+  const matches = categories.filter(c => c.name.toLowerCase().includes(search) ||
+    (c.code !== undefined && categoryCode(c.code).includes(search)));
   const trimmed = name.trim();
   const unchanged = selected && trimmed === selected.name && color === selected.color &&
     labelUnit === (selected.labelUnit ?? null);
@@ -112,7 +116,7 @@ export function CategoryManagerDialog({ open, onOpenChange, categories }: Catego
             <div className="flex shrink-0 gap-2 px-4 py-3 sm:px-5">
               <div className="relative min-w-0 flex-1">
                 <Search aria-hidden className="absolute top-3 left-3 size-4 text-muted-foreground" />
-                <Input aria-label="Search categories" placeholder="Search categories" value={query}
+                <Input aria-label="Search categories" placeholder="Search name or code" value={query}
                   onChange={e => setQuery(e.target.value)} className="h-10 rounded-xl pl-9" />
               </div>
               <Button className="h-10 rounded-xl px-3" onClick={() => show({ mode: "create" })}>
@@ -126,7 +130,10 @@ export function CategoryManagerDialog({ open, onOpenChange, categories }: Catego
                     <Tag className="size-4" aria-hidden />
                   </span>
                   <div className="min-w-0 flex-1 space-y-0.5">
-                    <p className="font-semibold [overflow-wrap:anywhere]">{cat.name}</p>
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                      <p className="font-semibold [overflow-wrap:anywhere]">{cat.name}</p>
+                      {cat.code !== undefined && <CopyCode label="Code" value={categoryCode(cat.code)} />}
+                    </div>
                     <p className="text-xs text-muted-foreground tabular-nums">{categoryStats(cat)} · {cat.labelUnit === "box" ? "Box labels" : cat.labelUnit === "pcs" ? "Piece labels" : "Product units"}</p>
                   </div>
                   <Button variant="outline" size="sm" title="Edit category" aria-label={`Edit ${cat.name}`}

@@ -18,6 +18,7 @@ async function ProductsList() {
       initialProducts={products}
       initialCategories={categories}
       canEdit={canEditStock(role)}
+      canAddStock={role === "OWNER"}
     />
   );
 }

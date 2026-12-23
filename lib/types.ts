@@ -72,6 +72,7 @@ export function formatStockBreakdown(
 }
 
 export interface TransactionDTO {
+  recordedByName: string | null;
   id: string;
   productId: string;
   productName: string;
@@ -83,6 +84,15 @@ export interface TransactionDTO {
   createdAt: string;
 }
 
+export type DashboardCategory = CategoryDTO & {
+  products: Array<Pick<ProductDTO, "id" | "name" | "barcode" | "quantity"> & {
+    individualUnits: number;
+    stockValue: number;
+    needsReorder: boolean;
+    reorderCost: number;
+  }>;
+};
+
 export interface DashboardData {
   totalProducts: number;
   totalItemsInStock: number;
@@ -91,9 +101,16 @@ export interface DashboardData {
   lowStockCount: number;
   estimatedReorderBudget: number;
   lowStockProducts: ProductDTO[];
-  categoryBreakdown: CategoryDTO[];
+  categoryBreakdown: DashboardCategory[];
   recentTransactions: TransactionDTO[];
 }
+
+export type StockReview = {
+  type: TransactionAction;
+  lastSerial?: number;
+  barcode: string;
+  product: Pick<ProductDTO, "id" | "name" | "barcode" | "unitType">;
+};
 
 export type ActionResult<T> =
   | { ok: true; data: T }

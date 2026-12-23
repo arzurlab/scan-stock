@@ -10,11 +10,14 @@ import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { PieceLabels } from "@/components/piece-labels";
+import { CopyCode } from "@/components/copy-code";
+import { categoryCode, productCode } from "@/lib/piece-codes";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 
 interface ProductListProps {
   products: ProductDTO[];
   colorByCategory: ReadonlyMap<string, string>;
+  categoryCodes: ReadonlyMap<string, number | undefined>;
   canEdit: boolean;
   onEdit: (product: ProductDTO) => void;
   onDelete: (product: ProductDTO) => void;
@@ -52,7 +55,7 @@ function sortValue(product: ProductDTO, key: SortKey) {
   return tones[getStockStatus(product.quantity, product.lowStockThreshold).tone].rank;
 }
 
-export function ProductList({ products, colorByCategory, canEdit, onEdit, onDelete }: ProductListProps) {
+export function ProductList({ products, colorByCategory, categoryCodes, canEdit, onEdit, onDelete }: ProductListProps) {
   const [sort, setSort] = useState<{ key: SortKey; ascending: boolean } | null>(null);
   const rows = useMemo(() => {
     if (!sort) return products;
@@ -99,6 +102,7 @@ export function ProductList({ products, colorByCategory, canEdit, onEdit, onDele
           {rows.map((product) => {
             const { name, barcode, category, quantity, lowStockThreshold, unitsPerBox, unitType } = product;
             const colors = getCategoryColorClasses(colorByCategory.get(category));
+            const code = categoryCodes.get(category);
             const status = getStockStatus(quantity, lowStockThreshold);
             const tone = tones[status.tone];
             const target = getTargetParLevel(lowStockThreshold);
@@ -117,6 +121,7 @@ export function ProductList({ products, colorByCategory, canEdit, onEdit, onDele
                         <Barcode className="size-4 shrink-0" aria-hidden />
                         <span className="truncate" title={barcode}>SKU {barcode}</span>
                       </div>
+                      <div className="mt-1"><CopyCode label="Product" value={productCode(product.code)} /></div>
                     </div>
                   </div>
                 </TableCell>
@@ -125,6 +130,7 @@ export function ProductList({ products, colorByCategory, canEdit, onEdit, onDele
                     <span className={cn("size-2 shrink-0 rounded-full", colors.dot)} />
                     <span className="whitespace-normal [overflow-wrap:anywhere]">{category}</span>
                   </div>
+                  {code !== undefined && <div className="mt-1"><CopyCode label="Category" value={categoryCode(code)} /></div>}
                 </TableCell>
                 <TableCell className="text-right font-medium tabular-nums max-md:col-start-2 max-md:row-start-2">
                   {formatCurrency(product.unitPrice)}

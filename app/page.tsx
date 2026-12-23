@@ -17,7 +17,6 @@ import { requirePageSession } from "@/lib/auth-session";
 import {
   formatCurrency,
   formatDateTime,
-  getCategoryColorClasses,
 } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
@@ -30,6 +29,7 @@ import {
 } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ExportExcelButton } from "@/components/export-excel-button";
+import { DashboardCategoryRows } from "@/components/dashboard-category-rows";
 import { LiveRefresh } from "@/components/live-refresh";
 
 async function DashboardContent() {
@@ -242,65 +242,9 @@ async function DashboardContent() {
                     </th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-border/60">
-                  {data.categoryBreakdown.map((cat) => {
-                    const classes = getCategoryColorClasses(cat.color);
-                    const catIndiv = cat.totalIndividualUnits ?? cat.totalUnits;
-                    const catValue = cat.totalValue ?? 0;
-                    const catLow = cat.lowStockCount ?? 0;
-                    const catReorder = cat.reorderCost ?? 0;
-                    return (
-                      <tr
-                        key={cat.id}
-                        className="transition-colors hover:bg-muted/30"
-                      >
-                        <td className="px-4 py-3 sm:px-5">
-                          <span className="flex items-center gap-2">
-                            <span
-                              className={cn(
-                                "h-2.5 w-2.5 shrink-0 rounded-full",
-                                classes.dot
-                              )}
-                            />
-                            <span className="font-semibold">{cat.name}</span>
-                          </span>
-                        </td>
-                        <td className="px-3 py-3 text-right font-mono text-xs tabular-nums">
-                          {cat.productCount.toLocaleString()}
-                        </td>
-                        <td className="px-3 py-3 text-right font-mono font-semibold tabular-nums">
-                          {cat.totalUnits.toLocaleString()}
-                        </td>
-                        <td className="hidden px-3 py-3 text-right font-mono text-xs text-muted-foreground tabular-nums sm:table-cell">
-                          {catIndiv.toLocaleString()}
-                        </td>
-                        <td className="px-3 py-3 text-right font-mono font-semibold tabular-nums">
-                          {formatCurrency(catValue)}
-                        </td>
-                        <td className="hidden px-3 py-3 text-right font-mono text-xs tabular-nums md:table-cell">
-                          {catLow > 0 ? (
-                            <span className="rounded-md bg-amber-500/15 px-1.5 py-0.5 font-semibold text-amber-700 dark:text-amber-400">
-                              {catLow}
-                            </span>
-                          ) : (
-                            <span className="text-muted-foreground">0</span>
-                          )}
-                        </td>
-                        <td className="px-4 py-3 text-right font-mono text-xs font-semibold tabular-nums sm:px-5">
-                          <span
-                            className={cn(
-                              catReorder > 0
-                                ? "text-amber-700 dark:text-amber-400"
-                                : "text-muted-foreground"
-                            )}
-                          >
-                            {formatCurrency(catReorder)}
-                          </span>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
+                {data.categoryBreakdown.map(category => (
+                  <DashboardCategoryRows key={category.id} category={category} />
+                ))}
                 <tfoot>
                   <tr className="border-t border-border bg-muted/50 font-semibold">
                     <td className="px-4 py-3 text-xs uppercase tracking-wider sm:px-5">

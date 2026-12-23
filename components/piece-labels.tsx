@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useEffectEvent, useRef, useState } from "react";
-import { ChevronLeft, ChevronRight, Eye, Printer } from "lucide-react";
+import { ChevronLeft, ChevronRight, Download, Eye, Printer } from "lucide-react";
 import { toast } from "sonner";
 import { createPieceLabels, getPieceLabels } from "@/actions/inventory";
 import { formatPieceCode, labelUnit } from "@/lib/piece-codes";
@@ -9,6 +9,7 @@ import type { ProductDTO } from "@/lib/types";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { CopyCode } from "@/components/copy-code";
 
 type Piece = { barcode: string; inStock: boolean };
 type Filter = "all" | "in" | "out";
@@ -40,13 +41,25 @@ function drawLabel(svg: SVGSVGElement, sku: string, barcode: string, render: typ
   caption(barcode, 305, 48);
 }
 
-export async function printLabels(product: ProductDTO, pieces: Piece[]) {
+function downloadLabels(blob: Blob, filename: string) {
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(blob);
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+}
+
+export async function printLabels(product: ProductDTO, pieces: Piece[], download = false) {
   const { default: render } = await import("jsbarcode");
   const frame = document.createElement("iframe");
   frame.style.cssText = "position:fixed;left:-10000px;top:0;width:210mm;height:297mm;border:0";
   frame.title = "Print piece labels";
   document.body.appendChild(frame);
   const page = frame.contentDocument!;
+  page.head.appendChild(page.createElement("meta")).setAttribute("charset", "utf-8");
+  page.title = product.name;
   const style = page.createElement("style");
   style.textContent = `
     @page { size: 3.5in 1.125in; margin: 0 }
@@ -63,6 +76,12 @@ export async function printLabels(product: ProductDTO, pieces: Piece[]) {
       label.append(svg);
       page.body.appendChild(label);
       drawLabel(svg, product.barcode, barcode, render);
+    }
+    if (download) {
+      const file = new Blob(["<!doctype html>", page.documentElement.outerHTML], { type: "text/html;charset=utf-8" });
+      downloadLabels(file, `labels-${pieces[0].barcode}.html`);
+      frame.remove();
+      return;
     }
     frame.contentWindow!.addEventListener("afterprint", () => frame.remove(), { once: true });
     frame.contentWindow!.print();
@@ -88,7 +107,7 @@ export function PiecePreview({ piece, sku, unitType }: { piece: Piece; sku: stri
 
   return (
     <div className="rounded-xl border bg-white px-2 pb-3 text-center text-slate-950">
-      <svg ref={svg} role="img" aria-label={`Product code ${sku}, ${labelUnit(unitType)} code ${piece.barcode}`}
+      <svg ref={svg} role="img" aria-label={`SKU ${sku}, ${labelUnit(unitType)} code ${piece.barcode}`}
         className="peer mx-auto block aspect-[28/9] h-auto w-full empty:hidden" />
       <code className="hidden select-all peer-empty:block">{piece.barcode}</code>
       <p className={piece.inStock ? "text-xs font-semibold text-emerald-700" : "text-xs font-semibold text-slate-600"}>
@@ -105,6 +124,7 @@ export function PieceLabels({ product, compact, canEdit }: {
 }) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const [filter, setFilter] = useState<Filter>("all");
   const [pieces, setPieces] = useState<Piece[]>([]);
   const [count, setCount] = useState("1");
@@ -162,6 +182,21 @@ export function PieceLabels({ product, compact, canEdit }: {
   }
 
   const visible = pieces.slice(0, 100);
+  async function exportLabels(format: "html" | "xlsx") {
+    setExporting(true);
+    try {
+      if (format === "html") {
+        await printLabels(product, visible, true);
+      } else {
+        const { labelWorkbook } = await import("@/lib/label-export");
+        downloadLabels(await labelWorkbook(product, visible), `codes-${visible[0].barcode}.xlsx`);
+      }
+    } catch {
+      toast.error("Could not download labels. Please try again.");
+    } finally {
+      setExporting(false);
+    }
+  }
   const current = visible[index];
   const offset = (cursors.length - 1) * 100;
   const total = batch ? visible.length : filter === "all" ? product.lastSerial
@@ -221,6 +256,12 @@ export function PieceLabels({ product, compact, canEdit }: {
               {product.category} · {product.quantity} in stock · {product.lastSerial} labels
             </DialogDescription>
           </DialogHeader>
+          <div className="min-w-0 space-y-1">
+            <CopyCode label="SKU" value={product.barcode} />
+            <p className="text-xs text-muted-foreground">
+              Scan the SKU to receive a new {unit}. {canEdit && "To print before receiving, generate labels below."}
+            </p>
+          </div>
           <div className="flex flex-wrap gap-1">
             {(["all", "in", "out"] as const).map(key => (
               <Button key={key} size="sm" disabled={busy} onClick={() => load(key)}
@@ -233,9 +274,7 @@ export function PieceLabels({ product, compact, canEdit }: {
           {!busy && current && (
             <div className="space-y-2">
               <PiecePreview key={current.barcode} piece={current} sku={product.barcode} unitType={product.unitType} />
-              <p className="text-xs text-muted-foreground">
-                The product code is above the bars. The number below identifies this {unit}.
-              </p>
+              <CopyCode label="Barcode" value={current.barcode} />
               <div className="flex items-center justify-between gap-1">
                 <Button size="sm" variant="outline" disabled={!offset && !index}
                   onClick={() => index ? setIndex(index - 1) : previousPage()}>
@@ -284,6 +323,24 @@ export function PieceLabels({ product, compact, canEdit }: {
             </div>
             <p className="text-xs text-muted-foreground">Generate up to 100 at once. Stock increases only after scanning in.</p>
           </details>}
+          {canEdit && !busy && visible.length > 0 && (
+            <div className="space-y-2 rounded-xl border p-3">
+              <p className="text-sm font-semibold">Print on another machine</p>
+              <p className="text-xs text-muted-foreground">
+                Open the HTML file in a browser and print at 100% on 3.5 × 1.125 inch labels.
+                For label software, import the Excel Barcode column as text and use Code 128.
+                Each barcode includes 4 category digits, 6 product digits and 8 serial digits.
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <Button size="sm" variant="outline" disabled={exporting} onClick={() => exportLabels("html")}>
+                  <Download /> Labels ({visible.length})
+                </Button>
+                <Button size="sm" variant="outline" disabled={exporting} onClick={() => exportLabels("xlsx")}>
+                  <Download /> Excel ({visible.length})
+                </Button>
+              </div>
+            </div>
+          )}
         </DialogContent>
       </Dialog>
     </>
