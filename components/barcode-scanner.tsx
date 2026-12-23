@@ -70,6 +70,7 @@ export function BarcodeScanner() {
   const [unknownPiece, setUnknownPiece] = useState("");
   const [review, setReview] = useState<StockReview | null>(null);
   const pendingReview = useRef<StockReview | null>(null);
+  const stockOutReason = useRef<HTMLInputElement>(null);
   const [registration, setRegistration] = useState<{
     sku: string;
     categories: Awaited<ReturnType<typeof getCategories>>;
@@ -195,6 +196,7 @@ export function BarcodeScanner() {
             barcode,
             type: currentMode,
             confirmation,
+            note: currentMode === "OUT" ? stockOutReason.current?.value : undefined,
           });
         }
 
@@ -781,7 +783,7 @@ export function BarcodeScanner() {
       <Dialog open={!!review} onOpenChange={open => {
         if (!open && !isProcessingRef.current) closeReview();
       }}>
-        {review && <DialogContent showCloseButton={false} className="sm:max-w-md">
+        {review && <DialogContent showCloseButton={false} className="max-h-[90dvh] overflow-y-auto sm:max-w-md">
           <DialogHeader>
             <DialogTitle>Confirm stock {review.type === "IN" ? "in" : "out"}</DialogTitle>
             <DialogDescription>
@@ -796,6 +798,17 @@ export function BarcodeScanner() {
               ? <p className="break-all text-muted-foreground">Barcode <code>{review.barcode}</code></p>
               : <p className="text-muted-foreground">A new label will be ready to print.</p>}
           </div>
+          {review.type === "OUT" && (
+            <label className="grid gap-2 text-sm font-medium">
+              Stock-out reason (optional)
+              <Input
+                ref={stockOutReason}
+                maxLength={240}
+                disabled={isProcessing}
+                placeholder="e.g. Sold, damaged, or returned to supplier"
+              />
+            </label>
+          )}
           <div className="grid grid-cols-2 gap-3">
             <DialogClose render={<Button variant="outline" className="h-12" disabled={isProcessing} />}>Cancel</DialogClose>
             <Button className={cn("h-12 text-white", review.type === "IN"

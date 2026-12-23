@@ -347,7 +347,8 @@ test("registered pieces and boxes support optional caption checks and confirmati
       expect(item.unitType).toBe(labelUnit);
       for (const type of ["IN", "OUT"]) {
         const confirmation = (await previewStock(piece.barcode, type)).data;
-        const scan = printedSku => scanAdjustStock({ type, barcode: piece.barcode, printedSku, confirmation });
+        const note = type === "OUT" && labelUnit === "box" ? "  Damaged seal  " : undefined;
+        const scan = printedSku => scanAdjustStock({ type, barcode: piece.barcode, printedSku, confirmation, note });
         const count = ledger.length;
         const qty = item.quantity;
         expect((await scan("wrong")).code).toBe("LABEL_MISMATCH");
@@ -363,6 +364,7 @@ test("registered pieces and boxes support optional caption checks and confirmati
         expect(result.data.product.unitType).toBe(labelUnit);
         expect(result.data.transaction.barcode).toBe(piece.barcode);
         expect(result.data.transaction.quantityChanged).toBe(type === "IN" ? 1 : -1);
+        expect(result.data.transaction.note).toBe(note?.trim() ?? null);
         expect((await scan(item.name)).code).toBe("DUPLICATE");
         expect(ledger.length).toBe(count + 1);
       }

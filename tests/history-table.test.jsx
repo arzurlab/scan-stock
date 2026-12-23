@@ -9,7 +9,7 @@ test("desktop and mobile history identify each editor and mark older rows", () =
   };
   const rows = [
     { ...sample, id: "1", recordedByName: "Sok Dara" },
-    { ...sample, id: "2", type: "OUT", recordedByName: "Chan Bopha", quantityChanged: -1 },
+    { ...sample, id: "2", type: "OUT", recordedByName: "Chan Bopha", quantityChanged: -1, note: "Damaged seal" },
     { ...sample, id: "3", recordedByName: null },
   ];
   const html = renderToStaticMarkup(
@@ -17,6 +17,8 @@ test("desktop and mobile history identify each editor and mark older rows", () =
   );
   expect(html.match(/Sok Dara/g)).toHaveLength(2);
   expect(html.match(/Chan Bopha/g)).toHaveLength(2);
+  expect(html.match(/Reason:/g)).toHaveLength(2);
+  expect(html.match(/Damaged seal/g)).toHaveLength(2);
   expect(html.match(/not recorded/gi)).toHaveLength(2);
   expect(html).toContain('aria-sort="descending"');
   expect(html.match(/aria-label="Sort Drinks in December 2026 by time, oldest first"/g)).toHaveLength(2);

@@ -33,6 +33,16 @@ const ACTION_FILTERS = [
   { value: "OUT", label: "Stock Out" },
 ] as const;
 
+function TransactionNote({ transaction }: { transaction: HistoryEntry }) {
+  if (!transaction.note) return null;
+  return (
+    <p className="mt-1 max-w-sm whitespace-normal text-xs wrap-anywhere text-muted-foreground">
+      <span className="font-medium">{transaction.type === "OUT" ? "Reason" : "Note"}:</span>{" "}
+      {transaction.note}
+    </p>
+  );
+}
+
 export function HistoryTable({ initialTransactions, categoryColors, nextPage }: HistoryTableProps) {
   const [search, setSearch] = useState("");
   const [actionFilter, setActionFilter] = useState<"ALL" | "IN" | "OUT">("ALL");
@@ -82,7 +92,7 @@ export function HistoryTable({ initialTransactions, categoryColors, nextPage }: 
             <Input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search product, barcode, category or user..."
+              placeholder="Search product, barcode, category, user or note..."
               className="h-11 rounded-xl pl-10"
             />
           </div>
@@ -319,6 +329,7 @@ function CategoryHistory({ month, category, color, rows: entries }: {
                   <span className="font-mono">{tx.barcode}</span> ·{" "}
                   {historyTime.format(new Date(tx.createdAt))}
                 </p>
+                <TransactionNote transaction={tx} />
                 <p className="mt-1 break-words text-xs text-muted-foreground">
                   {tx.recordedByName ? <>Recorded by <span className="font-medium text-foreground">{tx.recordedByName}</span></> : "User not recorded"}
                 </p>
@@ -375,6 +386,7 @@ function CategoryHistory({ month, category, color, rows: entries }: {
                   <p className="font-mono text-[11px] text-muted-foreground">
                     {tx.barcode}
                   </p>
+                  <TransactionNote transaction={tx} />
                 </div>
               </TableCell>
               <TableCell className="max-w-48 break-words whitespace-normal text-sm">
